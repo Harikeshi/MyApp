@@ -12,6 +12,8 @@ public class NoteConfiguration : IEntityTypeConfiguration<Note>
         b.Property(n => n.Title).HasMaxLength(Note.MaxTitleLength);
         b.Property(n => n.Tag).HasConversion<string>().HasMaxLength(10);   // "Task" / "Faq"
 
+        b.Property(n => n.IsMarkdown).HasDefaultValue(false);       // старые записи (HTML) получают false
+
         b.HasOne<ApplicationUser>().WithMany()
             .HasForeignKey(n => n.UserId)
             .OnDelete(DeleteBehavior.Cascade);

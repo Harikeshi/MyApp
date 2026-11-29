@@ -13,7 +13,8 @@ export interface SearchNote {
   id: number;
   title: string;
   tag: NoteTag;
-  preview: string;
+  /** Участок текста вокруг найденного места (без разметки). */
+  snippet: string;
 }
 
 export interface SearchProject {

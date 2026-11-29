@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "../../api/http";
+import Highlighted from "../../components/Highlighted";
+import { tagLabel } from "../../api/notes";
 import { MIN_QUERY, resetChatIndex, searchAll, type SearchResults } from "../../api/search";
 import "./search.css";
 
@@ -7,7 +9,7 @@ import "./search.css";
 export type NavTarget =
   | { kind: "todo"; id: number; projectId: number | null }
   | { kind: "project"; id: number }
-  | { kind: "note"; id: number }
+  | { kind: "note"; id: number; query: string }
   | { kind: "chat"; id: string; modelId: string };
 
 interface Props {
@@ -128,7 +130,7 @@ export default function SearchBox({ onNavigate }: Props) {
               <Group title="Задачи">
                 {results.tasks.map((t) => (
                   <Item key={t.id} onClick={() => go({ kind: "todo", id: t.id, projectId: t.projectId })} done={t.isDone}>
-                    {t.title}
+                    <Highlighted text={t.title} query={q} />
                   </Item>
                 ))}
               </Group>
@@ -137,16 +139,20 @@ export default function SearchBox({ onNavigate }: Props) {
               <Group title="Проекты">
                 {results.projects.map((p) => (
                   <Item key={p.id} onClick={() => go({ kind: "project", id: p.id })}>
-                    {p.name}
+                    <Highlighted text={p.name} query={q} />
                   </Item>
                 ))}
               </Group>
             )}
             {results && results.notes.length > 0 && (
-              <Group title="Notes">
+              <Group title="Заметки">
                 {results.notes.map((n) => (
-                  <Item key={n.id} onClick={() => go({ kind: "note", id: n.id })} hint={n.preview}>
-                    {n.title} <span className={`nt-tag nt-tag-${n.tag}`}>{n.tag}</span>
+                  <Item
+                    key={n.id}
+                    onClick={() => go({ kind: "note", id: n.id, query: q })}
+                    hint={n.snippet ? <Highlighted text={n.snippet} query={q} /> : undefined}
+                  >
+                    <Highlighted text={n.title} query={q} /> <span className={`nt-tag nt-tag-${n.tag}`}>{tagLabel(n.tag)}</span>
                   </Item>
                 ))}
               </Group>
@@ -155,7 +161,7 @@ export default function SearchBox({ onNavigate }: Props) {
               <Group title="Чаты (по названию)">
                 {results.chats.map((c) => (
                   <Item key={c.id} onClick={() => go({ kind: "chat", id: c.id, modelId: c.modelId })} hint={c.modelName}>
-                    {c.title}
+                    <Highlighted text={c.title} query={q} />
                   </Item>
                 ))}
               </Group>
@@ -176,7 +182,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Item({ children, onClick, hint, done }: { children: ReactNode; onClick: () => void; hint?: string; done?: boolean }) {
+function Item({ children, onClick, hint, done }: { children: ReactNode; onClick: () => void; hint?: ReactNode; done?: boolean }) {
   return (
     <button type="button" role="option" aria-selected={false} className={done ? "sr-item done" : "sr-item"} onClick={onClick}>
       <span className="sr-item-title">{children}</span>

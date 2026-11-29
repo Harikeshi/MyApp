@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using MyApp.Application.Notes;
+using System.Net.Http.Headers;
 using MyApp.Application.Search;
 using MyApp.Application.Todos;
 using MyApp.Domain.Notes;
@@ -115,4 +116,75 @@ public class NoteAndSearchApiTests(ApiFactory factory) : IClassFixture<ApiFactor
     }
 
     private record UserRef(string Id, string Name);
+
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+
+    private static async Task<int> UploadAsync(HttpClient client, byte[] data)
+    {
+        var content = new ByteArrayContent(data);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        var response = await client.PostAsync("/notes/images", content);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ImageId>(TestJson.Options))!.Id;
+    }
+
+    private record ImageId(int Id);
+
+    [Fact]
+    public async Task Image_is_uploaded_served_to_its_owner_only_and_checked_by_content()
+    {
+        var alice = await factory.CreateAuthenticatedClientAsync();
+        var bob = await factory.CreateAuthenticatedClientAsync();
+
+        var id = await UploadAsync(alice, Png);
+
+        var got = await alice.GetAsync($"/notes/images/{id}");
+        Assert.Equal(HttpStatusCode.OK, got.StatusCode);
+        Assert.Equal("image/png", got.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/notes/images/{id}")).StatusCode);
+
+        var notImage = await alice.PostAsync("/notes/images", new ByteArrayContent("<html>"u8.ToArray()));
+        Assert.Equal(HttpStatusCode.BadRequest, notImage.StatusCode);
+    }
+
+    [Fact]
+    public async Task Image_follows_the_note_it_is_used_in()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var id = await UploadAsync(client, Png);
+
+        var created = await client.PostAsJsonAsync("/notes",
+            new { title = "с картинкой", tag = "faq", content = $"![рис](/notes/images/{id})" });
+        var note = (await created.Content.ReadFromJsonAsync<NoteResponse>(TestJson.Options))!;
+        Assert.True(note.IsMarkdown);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/notes/images/{id}")).StatusCode);
+
+        // убрали картинку из текста: она удаляется
+        await client.PutAsJsonAsync($"/notes/{note.Id}", new { title = "с картинкой", tag = "faq", content = "без картинки" });
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/notes/images/{id}")).StatusCode);
+
+        // удалили запись: удаляются и её картинки
+        var second = await UploadAsync(client, Png);
+        var other = (await (await client.PostAsJsonAsync("/notes",
+                new { title = "ещё", tag = "task", content = $"![](/notes/images/{second})" }))
+            .Content.ReadFromJsonAsync<NoteResponse>(TestJson.Options))!;
+        await client.DeleteAsync($"/notes/{other.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/notes/images/{second}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Search_returns_a_snippet_around_the_match()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var text = string.Concat(Enumerable.Repeat("filler ", 40)) + "needle in a haystack " + string.Concat(Enumerable.Repeat("tail ", 40));
+        await client.PostAsJsonAsync("/notes", new { title = "Long", tag = "faq", content = text });
+
+        var found = (await client.GetFromJsonAsync<SearchResponse>("/search?q=needle", TestJson.Options))!;
+
+        var snippet = Assert.Single(found.Notes).Snippet;
+        Assert.Contains("needle in a haystack", snippet);
+        Assert.StartsWith("…", snippet);
+        Assert.EndsWith("…", snippet);
+        Assert.True(snippet.Length < text.Length / 2);
+    }
 }

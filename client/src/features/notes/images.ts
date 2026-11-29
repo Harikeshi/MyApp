@@ -1,14 +1,16 @@
 const MAX_SIDE = 1280;
 const QUALITY = 0.85;
 const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
+const KEEP_AS_IS_BYTES = 1024 * 1024;
 
 /**
- * Картинку уменьшаем до 1280 пикселей по большей стороне и сохраняем как JPEG: запись целиком лежит в базе,
- * фото с телефона на несколько мегабайт ей ни к чему. Прозрачность заливается белым, у GIF остаётся первый кадр.
+ * Готовит картинку к загрузке. Небольшие png, gif (анимация остаётся) и webp уходят как есть.
+ * Остальное уменьшается до 1280 пикселей по большей стороне и сохраняется как JPEG (прозрачность заливается белым).
  */
-export async function imageToDataUrl(file: File): Promise<string> {
+export async function imageToBlob(file: File): Promise<Blob> {
   if (!file.type.startsWith("image/")) throw new Error(`«${file.name}» не картинка`);
   if (file.size > MAX_SOURCE_BYTES) throw new Error(`Картинка «${file.name}» больше ${MAX_SOURCE_BYTES / 1024 / 1024} МБ`);
+  if (file.size <= KEEP_AS_IS_BYTES && /^image\/(png|gif|webp)$/.test(file.type)) return file;
 
   let bitmap: ImageBitmap;
   try {
@@ -29,5 +31,7 @@ export async function imageToDataUrl(file: File): Promise<string> {
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
 
-  return canvas.toDataURL("image/jpeg", QUALITY);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", QUALITY));
+  if (!blob) throw new Error(`Не удалось обработать картинку «${file.name}»`);
+  return blob;
 }

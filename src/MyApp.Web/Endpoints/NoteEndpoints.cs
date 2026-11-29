@@ -1,4 +1,5 @@
 using MyApp.Application.Notes;
+using MyApp.Domain.Notes;
 using MyApp.Web.Models;
 
 namespace MyApp.Web.Endpoints;
@@ -28,6 +29,36 @@ public static class NoteEndpoints
 
         notes.MapDelete("/{id:int}", async (int id, NoteService service, CancellationToken ct) =>
             await service.DeleteAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+
+        // Картинки записей. Загрузка: тело запроса — сам файл; ответ { id }. В текст идёт ссылкой ![](/notes/images/{id}).
+        notes.MapPost("/images", async (HttpRequest request, NoteService service, CancellationToken ct) =>
+        {
+            if (request.ContentLength is > NoteImage.MaxBytes)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["error"] = ["Картинка слишком большая."] });
+
+            // Content-Length можно не указать: читаем не больше лимита + 1 байт
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = await request.Body.ReadAsync(chunk, ct)) > 0)
+            {
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > NoteImage.MaxBytes) break;
+            }
+
+            return (await service.AddImageAsync(buffer.ToArray(), ct)).ToResult(id => Results.Ok(new { id }));
+        });
+
+        // картинка отдаётся только автору (нужен токен), тип определён по содержимому
+        notes.MapGet("/images/{id:int}", async (int id, HttpContext http, NoteService service, CancellationToken ct) =>
+        {
+            var image = await service.GetImageAsync(id, ct);
+            if (image is null) return Results.NotFound();
+
+            http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            http.Response.Headers.CacheControl = "private, max-age=31536000, immutable";   // содержимое картинки не меняется
+            return Results.File(image.Data, image.ContentType);
+        });
 
         return app;
     }

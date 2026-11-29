@@ -76,7 +76,7 @@ export default function Layout() {
         go("todos");
         break;
       case "note":
-        setNoteFocus({ id: target.id, nonce });
+        setNoteFocus({ id: target.id, query: target.query, nonce });
         go("notes");
         break;
       case "chat":
@@ -104,7 +104,10 @@ export default function Layout() {
   return (
     <div className="app">
       <header className="header">
-        <span className="brand">Мои задачи</span>
+        <span className="brand">
+          <img className="brand-logo" src="/app/emblem.png" alt="" width={32} height={36} />
+          cupboard
+        </span>
 
         {/* широкий экран */}
         <nav className="tabs">
@@ -133,6 +136,7 @@ export default function Layout() {
         >
           {menuOpen ? "✕" : "☰"}
         </button>
+        <img className="mobile-logo" src="/app/emblem.png" alt="cupboard" width={26} height={29} />
         <span className="mobile-title">{LABELS[tab]}</span>
         <div className="mobile-user">
           <UserChip name={user?.name} email={user?.email} active={tab === "settings"} onOpen={() => go("settings")} />

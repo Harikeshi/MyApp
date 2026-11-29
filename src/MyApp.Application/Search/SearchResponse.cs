@@ -4,7 +4,8 @@ namespace MyApp.Application.Search;
 
 public record SearchTask(int Id, string Title, int? ProjectId, bool IsDone);
 
-public record SearchNote(int Id, string Title, NoteTag Tag, string Preview);
+/// <param name="Snippet">Участок текста записи вокруг найденного места (без разметки); слова поиска выделяет клиент.</param>
+public record SearchNote(int Id, string Title, NoteTag Tag, string Snippet);
 
 public record SearchProject(int Id, string Name);
 

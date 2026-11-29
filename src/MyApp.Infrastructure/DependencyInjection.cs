@@ -29,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<ITodoRepository, TodoRepository>();
         services.AddScoped<IProjectRepository, ProjectRepository>();
         services.AddScoped<INoteRepository, NoteRepository>();
+        services.AddScoped<INoteImageRepository, NoteImageRepository>();
         services.AddScoped<ISearchRepository, SearchRepository>();
         services.AddScoped<IUserDirectory, UserDirectory>();
         services.AddScoped<INewsRepository, NewsRepository>();

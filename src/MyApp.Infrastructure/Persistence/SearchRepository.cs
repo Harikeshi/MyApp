@@ -20,12 +20,16 @@ public class SearchRepository(AppDbContext db) : ISearchRepository
             .Select(t => new SearchTask(t.Id, t.Title, t.ProjectId, t.IsDone))
             .ToListAsync(ct);
 
-        var notes = await db.Notes.AsNoTracking()
+        // текст берём целиком: из него вырезается участок вокруг найденного (картинки в тексте не хранятся)
+        var noteRows = await db.Notes.AsNoTracking()
             .Where(n => n.UserId == userId && (n.Title.ToLower().Contains(q) || n.PlainText.ToLower().Contains(q)))
             .OrderByDescending(n => n.UpdatedAt)
             .Take(take)
-            .Select(n => new SearchNote(n.Id, n.Title, n.Tag, n.PlainText.Substring(0, NoteRepository.PreviewLength)))
+            .Select(n => new { n.Id, n.Title, n.Tag, n.PlainText })
             .ToListAsync(ct);
+        var notes = noteRows
+            .Select(n => new SearchNote(n.Id, n.Title, n.Tag, Snippet.Around(n.PlainText, query)))
+            .ToList();
 
         var projects = await db.Projects.AsNoTracking()
             .VisibleTo(userId)

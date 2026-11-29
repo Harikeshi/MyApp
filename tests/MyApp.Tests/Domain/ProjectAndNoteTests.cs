@@ -71,4 +71,15 @@ public class ProjectAndNoteTests
         Assert.Throws<ArgumentException>(() =>
             new Note("u1", "a", NoteTag.Task, new string('x', Note.MaxContentLength + 1), Now));
     }
+
+    [Fact]
+    public void Note_plain_text_of_markdown_has_no_markers_links_or_images()
+    {
+        var md = "# Заголовок\n**жирный** и [ссылка](http://x.y)\n![рис](/notes/images/1)\n- пункт\n1. номер";
+
+        var note = new Note("u1", "a", NoteTag.Task, md, Now);
+
+        Assert.Equal("Заголовок жирный и ссылка пункт номер", note.PlainText);
+        Assert.True(note.IsMarkdown);
+    }
 }

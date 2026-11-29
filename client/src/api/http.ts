@@ -107,6 +107,24 @@ export async function downloadFile(path: string, fileName: string): Promise<void
   setTimeout(() => URL.revokeObjectURL(url), 10_000); // браузеру нужно время, чтобы начать загрузку
 }
 
+/** Отправляет файл как есть (тело запроса — сам файл); ответ JSON. */
+export async function postBlob<T>(path: string, blob: Blob): Promise<T> {
+  const res = await authFetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", Accept: "application/json" },
+    body: blob,
+  });
+  if (!res.ok) throw new ApiError(res.status, (await serverMessage(res)) ?? `Ошибка ${res.status}`);
+  return (await res.json()) as T;
+}
+
+/** Скачивает файл в память (для картинок: в <img src> заголовок Authorization не передать). */
+export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const res = await authFetch(path, { signal });
+  if (!res.ok) throw new ApiError(res.status, (await serverMessage(res)) ?? `Ошибка ${res.status}`);
+  return res.blob();
+}
+
 export const putJson = <T = void>(path: string, body: unknown) => request<T>("PUT", path, body);
 
 export const patchJson = <T = void>(path: string, body: unknown) => request<T>("PATCH", path, body);

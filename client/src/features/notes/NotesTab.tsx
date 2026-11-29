@@ -4,7 +4,9 @@ import {
   createNote,
   fetchNote,
   fetchNotes,
+  NOTE_TAGS,
   removeNote,
+  tagLabel,
   updateNote,
   type Note,
   type NoteInput,
@@ -13,18 +15,27 @@ import {
 } from "../../api/notes";
 import ChatActionsMenu, { type MenuItem } from "../chats/ChatActionsMenu";
 import ConfirmDialog from "../chats/ConfirmDialog";
+import { legacyHtmlToMarkdown } from "./legacy";
 import NoteEditor from "./NoteEditor";
+import NoteMarkdown from "./NoteMarkdown";
+import { resetNoteImages } from "./noteImages";
 import { sanitizeHtml } from "./sanitize";
 import "./notes.css";
 
-/** Переход из поиска: открыть запись. nonce нужен, чтобы тот же переход сработал повторно. */
+/** Переход из поиска: открыть заметку и показать найденное место. nonce нужен, чтобы тот же переход сработал повторно. */
 export interface NoteFocus {
   id: number;
+  query?: string;
   nonce: number;
 }
 
 type Mode = "none" | "view" | "edit" | "create";
 type TagFilter = "all" | NoteTag;
+interface Draft {
+  title: string;
+  tag: NoteTag;
+  text: string;
+}
 
 const MOBILE_QUERY = "(max-width: 720px)";
 const isMobile = () => window.matchMedia(MOBILE_QUERY).matches;
@@ -33,8 +44,8 @@ const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-
 const formatDate = (iso: string) => dateFormat.format(new Date(iso));
 
 /**
- * Вкладка Notes: слева «Добавить запись» и список, справа форма. Выбранная запись показывается без правки,
- * «Редактировать» (или «Добавить») открывает форму; в базу запись попадает только по кнопке «Сохранить».
+ * Вкладка «Заметки»: слева «Добавить заметку» и список, справа заметка (Markdown) или форма. Выбранная заметка
+ * показывается без правки; в базу заметка попадает только по кнопке «Сохранить». На телефоне сначала виден список.
  */
 export default function NotesTab({ active, focus }: { active: boolean; focus: NoteFocus | null }) {
   const [items, setItems] = useState<NoteListItem[]>([]);
@@ -43,8 +54,11 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
 
   const [mode, setMode] = useState<Mode>("none");
   const [current, setCurrent] = useState<Note | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [converting, setConverting] = useState(false);
+  const [highlight, setHighlight] = useState(""); // что искали: выделяется в тексте заметки
   const [filter, setFilter] = useState<TagFilter>("all");
-  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobile());
+  const [sidebarOpen, setSidebarOpen] = useState(true); // на телефоне это и есть «показать список»
 
   const [menu, setMenu] = useState<{ anchor: DOMRect; items: MenuItem[] } | null>(null);
   const [toDelete, setToDelete] = useState<{ id: number; title: string } | null>(null);
@@ -56,12 +70,15 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
   }, []);
   const loadSeq = useRef(0);
 
+  // выход из аккаунта размонтирует вкладку: загруженные картинки не оставляем
+  useEffect(() => resetNoteImages, []);
+
   const loadList = useCallback(async () => {
     try {
       setItems(await fetchNotes());
       setError(null);
     } catch (e) {
-      setError(`Не удалось загрузить записи: ${errorMessage(e)}`);
+      setError(`Не удалось загрузить заметки: ${errorMessage(e)}`);
     } finally {
       setLoaded(true);
     }
@@ -77,36 +94,80 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     else action();
   };
 
-  const open = useCallback(async (id: number) => {
-    const seq = ++loadSeq.current;
-    try {
-      const note = await fetchNote(id);
-      if (seq !== loadSeq.current) return; // пока грузилась эта запись, выбрали другую
-      dirtyRef.current = false;
-      setCurrent(note);
-      setMode("view");
-      setError(null);
-    } catch (e) {
-      if (seq === loadSeq.current) setError(errorMessage(e));
-      void loadList(); // например, запись уже удалена в другой вкладке
-    }
-  }, [loadList]);
+  const collapseOnMobile = () => {
+    if (isMobile()) setSidebarOpen(false);
+  };
+
+  const open = useCallback(
+    async (id: number, query = ""): Promise<Note | null> => {
+      const seq = ++loadSeq.current;
+      try {
+        const note = await fetchNote(id);
+        if (seq !== loadSeq.current) return null; // пока грузилась эта заметка, выбрали другую
+        dirtyRef.current = false;
+        setCurrent(note);
+        setDraft(null);
+        setHighlight(query);
+        setMode("view");
+        setError(null);
+        return note;
+      } catch (e) {
+        if (seq === loadSeq.current) setError(errorMessage(e));
+        void loadList(); // например, заметка уже удалена в другой вкладке
+        return null;
+      }
+    },
+    [loadList],
+  );
 
   useEffect(() => {
     if (!focus) return;
-    guarded(() => void open(focus.id));
+    guarded(() => {
+      void open(focus.id, focus.query);
+      collapseOnMobile();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
 
-  const collapseOnMobile = () => {
-    if (isMobile()) setSidebarOpen(false);
+  const showList = () => {
+    setMode("none");
+    setCurrent(null);
+    setDraft(null);
+    setSidebarOpen(true);
   };
 
   const startCreate = () => {
     loadSeq.current++;
     dirtyRef.current = false;
     setCurrent(null);
+    setHighlight("");
+    setDraft({ title: "", tag: "task", text: "" });
     setMode("create");
+    collapseOnMobile();
+  };
+
+  /** Открывает форму правки. Старую заметку (HTML) сначала переводит в Markdown. */
+  const beginEdit = async (note: Note) => {
+    setHighlight("");
+    if (note.isMarkdown) {
+      setDraft({ title: note.title, tag: note.tag, text: note.content });
+      setMode("edit");
+      return;
+    }
+    setConverting(true);
+    try {
+      setDraft({ title: note.title, tag: note.tag, text: await legacyHtmlToMarkdown(note.content) });
+      setMode("edit");
+    } catch (e) {
+      setError(`Не удалось подготовить заметку к правке: ${errorMessage(e)}`);
+    } finally {
+      setConverting(false);
+    }
+  };
+
+  const edit = async (id: number) => {
+    const note = current?.id === id ? current : await open(id);
+    if (note) await beginEdit(note);
     collapseOnMobile();
   };
 
@@ -114,18 +175,9 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     const saved = current && mode === "edit" ? await updateNote(current.id, input) : await createNote(input);
     dirtyRef.current = false;
     setCurrent(saved);
+    setDraft(null);
     setMode("view");
     void loadList();
-  };
-
-  const edit = async (id: number) => {
-    if (current?.id === id) {
-      setMode("edit");
-    } else {
-      await open(id);
-      setMode("edit");
-    }
-    collapseOnMobile();
   };
 
   const remove = async (id: number) => {
@@ -137,8 +189,7 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     if (current?.id === id) {
       loadSeq.current++;
       dirtyRef.current = false;
-      setCurrent(null);
-      setMode("none");
+      showList();
     }
     void loadList();
   };
@@ -159,12 +210,15 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
       <aside className="nt-side">
         <div className="nt-side-head">
           <button type="button" className="btn btn-primary nt-add" onClick={() => guarded(startCreate)}>
-            + Добавить запись
+            + Добавить заметку
           </button>
           <div className="nt-filter" role="group" aria-label="Тег">
-            {(["all", "task", "faq"] as const).map((f) => (
-              <button key={f} type="button" className={filter === f ? "on" : ""} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-                {f === "all" ? "Все" : f}
+            <button type="button" className={filter === "all" ? "on" : ""} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+              Все
+            </button>
+            {NOTE_TAGS.map((t) => (
+              <button key={t.value} type="button" className={filter === t.value ? "on" : ""} aria-pressed={filter === t.value} onClick={() => setFilter(t.value)}>
+                {t.label}
               </button>
             ))}
           </div>
@@ -186,7 +240,7 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
                 >
                   <span className="nt-item-top">
                     <span className="nt-item-title">{n.title}</span>
-                    <span className={`nt-tag nt-tag-${n.tag}`}>{n.tag}</span>
+                    <span className={`nt-tag nt-tag-${n.tag}`}>{tagLabel(n.tag)}</span>
                   </span>
                   {n.preview && <span className="nt-item-prev">{n.preview}</span>}
                   <span className="nt-item-date">{formatDate(n.updatedAt)}</span>
@@ -194,7 +248,7 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
                 <button
                   type="button"
                   className="more-btn"
-                  aria-label={`Действия с записью ${n.title}`}
+                  aria-label={`Действия с заметкой ${n.title}`}
                   aria-haspopup="menu"
                   onClick={(e) => openMenu(n, e.currentTarget.getBoundingClientRect())}
                 >
@@ -204,14 +258,20 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
             </li>
           ))}
         </ul>
-        {loaded && shown.length === 0 && <p className="nt-muted">Записей пока нет</p>}
+        {loaded && shown.length === 0 && <p className="nt-muted">Заметок пока нет</p>}
       </aside>
 
       <section className="nt-main">
+        {/* Полоса остаётся сверху при прокрутке: «Редактировать» всегда под рукой. На телефоне слева «← Заметки» (список). */}
         <div className="nt-bar">
-          <button type="button" className="btn nt-toggle" onClick={() => setSidebarOpen((o) => !o)}>
-            ☰ Записи
+          <button type="button" className="nt-link nt-back" onClick={() => guarded(showList)}>
+            ← Заметки
           </button>
+          {mode === "view" && current && (
+            <button type="button" className="nt-link nt-edit" disabled={converting} onClick={() => void beginEdit(current)}>
+              {converting ? "Подготовка…" : "Редактировать"}
+            </button>
+          )}
         </div>
 
         {error && (
@@ -220,39 +280,50 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
           </p>
         )}
 
-        {mode === "none" && <p className="nt-muted nt-placeholder">Выберите запись слева или добавьте новую.</p>}
+        {mode === "none" && <p className="nt-muted nt-placeholder">Выберите заметку слева или добавьте новую.</p>}
 
         {mode === "view" && current && (
           <article className="nt-view">
             <header className="nt-view-head">
-              <div className="nt-view-info">
-                <h2>{current.title}</h2>
-                <span className={`nt-tag nt-tag-${current.tag}`}>{current.tag}</span>
-                <span className="nt-item-date">изменено {formatDate(current.updatedAt)}</span>
-              </div>
-              <div className="nt-view-actions">
-                <button type="button" className="btn" onClick={() => setMode("edit")}>
-                  Редактировать
-                </button>
-                <button type="button" className="btn" onClick={() => setToDelete({ id: current.id, title: current.title })}>
-                  Удалить
-                </button>
-              </div>
+              <h2>{current.title}</h2>
+              <span className={`nt-tag nt-tag-${current.tag}`}>{tagLabel(current.tag)}</span>
+              <span className="nt-item-date">изменено {formatDate(current.updatedAt)}</span>
             </header>
-            {/* HTML очищен по белому списку: без скриптов и чужих картинок */}
-            <div className="nt-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(current.content) }} />
+
+            {highlight && (
+              <p className="nt-found">
+                Найдено: <mark>{highlight}</mark>
+                <button type="button" className="nt-link" onClick={() => setHighlight("")}>
+                  убрать выделение
+                </button>
+              </p>
+            )}
+
+            {current.isMarkdown ? (
+              <NoteMarkdown text={current.content} highlight={highlight} />
+            ) : (
+              // старая заметка с HTML: очищена по белому списку; после первой правки станет Markdown
+              <div className="nt-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(current.content) }} />
+            )}
           </article>
         )}
 
-        {(mode === "create" || mode === "edit") && (
+        {(mode === "create" || mode === "edit") && draft && (
           <NoteEditor
             key={mode === "edit" ? `edit-${current?.id}` : "create"}
-            initial={mode === "edit" ? current : null}
+            initialTitle={draft.title}
+            initialTag={draft.tag}
+            initialText={draft.text}
             onSave={save}
             onDirtyChange={onDirtyChange}
             onCancel={() => {
               dirtyRef.current = false;
-              setMode(mode === "edit" && current ? "view" : "none");
+              if (mode === "edit" && current) {
+                setDraft(null);
+                setMode("view");
+              } else {
+                showList();
+              }
             }}
           />
         )}
@@ -262,7 +333,7 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
 
       {toDelete && (
         <ConfirmDialog
-          title="Удалить запись?"
+          title="Удалить заметку?"
           message={`«${toDelete.title}» будет удалена вместе с картинками.`}
           confirmLabel="Удалить"
           onCancel={() => setToDelete(null)}

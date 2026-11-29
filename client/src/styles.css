@@ -32,7 +32,9 @@ a { color: var(--accent); }
 
 /* ---------- шапка с вкладками ---------- */
 .header { display: flex; align-items: center; gap: 24px; padding: 0 20px; height: 56px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; font-weight: 700; letter-spacing: .03em; }
+.brand-logo { height: 36px; width: auto; user-select: none; }
+.mobile-logo { display: none; }
 .tabs { display: flex; gap: 4px; height: 100%; flex: 1; }
 .sr { margin-left: 8px; }
 .tab { display: flex; align-items: center; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
@@ -84,6 +86,7 @@ a { color: var(--accent); }
     border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 1.2rem; line-height: 1;
   }
   /* название текущей вкладки: просто текст, не кнопка */
+  .mobile-logo { display: block; flex: none; height: 30px; width: auto; }
   .mobile-title { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   /* аватар с именем справа */
   .mobile-user { display: flex; flex: none; min-width: 0; max-width: 50%; }

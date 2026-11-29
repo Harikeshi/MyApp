@@ -15,6 +15,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
     public DbSet<Note> Notes => Set<Note>();
+    public DbSet<NoteImage> NoteImages => Set<NoteImage>();
     public DbSet<NewsSource> NewsSources => Set<NewsSource>();
     public DbSet<NewsItem> News => Set<NewsItem>();
     public DbSet<NewsComment> NewsComments => Set<NewsComment>();
