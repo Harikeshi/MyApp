@@ -6,7 +6,7 @@ using MyApp.Domain.Todos;
 
 namespace MyApp.Infrastructure.Persistence;
 
-public class TodoRepository(AppDbContext db) : ITodoRepository
+public class TodoRepository(TasksDbContext db) : ITodoRepository
 {
     public async Task<PagedResult<TodoEntry>> ListAsync(
         string userId, int? projectId, PageRequest paging, CancellationToken ct)
@@ -27,6 +27,37 @@ public class TodoRepository(AppDbContext db) : ITodoRepository
             .Take(paging.PageSize)
             .ToListAsync(ct);
 
+        var entries = await WithOwnersAsync(items, ct);
+        return new PagedResult<TodoEntry>(entries, paging.Page, paging.PageSize, total);
+    }
+
+    public async Task<IReadOnlyList<TodoEntry>> ListAllAsync(string userId, bool includeDone, int take, CancellationToken ct)
+    {
+        var query = db.Todos.AsNoTracking().VisibleTo(db, userId);
+        if (!includeDone) query = query.Where(t => !t.IsDone);
+
+        var items = await query
+            .OrderBy(t => t.ProjectId).ThenBy(t => t.BranchId)
+            .ThenBy(t => t.IsDone).ThenByDescending(t => t.Priority).ThenBy(t => t.DueAt).ThenBy(t => t.Id)
+            .Take(take)
+            .ToListAsync(ct);
+        return await WithOwnersAsync(items, ct);
+    }
+
+    public async Task<IReadOnlyList<TodoEntry>> ListRangeAsync(
+        string userId, DateTime fromUtc, DateTime toUtc, int take, CancellationToken ct)
+    {
+        var items = await db.Todos.AsNoTracking().VisibleTo(db, userId)
+            .Where(t => t.DueAt >= fromUtc && t.DueAt < toUtc)
+            .OrderBy(t => t.DueAt).ThenBy(t => t.Id)
+            .Take(take)
+            .ToListAsync(ct);
+        return await WithOwnersAsync(items, ct);
+    }
+
+    /// <summary>Добавляет к задачам владельцев их проектов (по ним решается, кто может менять задачу).</summary>
+    private async Task<List<TodoEntry>> WithOwnersAsync(List<TodoItem> items, CancellationToken ct)
+    {
         var projectIds = items.Where(t => t.ProjectId != null).Select(t => t.ProjectId!.Value).Distinct().ToList();
         var owners = projectIds.Count == 0
             ? new Dictionary<int, string>()
@@ -34,10 +65,9 @@ public class TodoRepository(AppDbContext db) : ITodoRepository
                 .Where(p => projectIds.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, p => p.OwnerId, ct);
 
-        var entries = items
+        return items
             .Select(t => new TodoEntry(t, t.ProjectId is int id && owners.TryGetValue(id, out var owner) ? owner : null))
             .ToList();
-        return new PagedResult<TodoEntry>(entries, paging.Page, paging.PageSize, total);
     }
 
     public async Task<TodoEntry?> FindAsync(int id, string userId, CancellationToken ct)

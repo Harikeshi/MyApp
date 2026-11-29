@@ -2,6 +2,7 @@ using MyApp.Application;
 using MyApp.Infrastructure;
 using MyApp.Web.Endpoints;
 using MyApp.Web.Extensions;
+using MyApp.Web.Internal;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,14 +21,16 @@ builder.Services
 var app = builder.Build();
 
 app.UseAppPipeline();    // порядок middleware (в том числе статические файлы) описан там
+app.WarnAboutInsecureSettings();
 
 app.MapHealth();
 app.MapAccounts();
+app.MapAuth();
 app.MapTodos();
 app.MapProjects();
 app.MapNotes();
 app.MapSearch();
-app.MapNews();
+app.MapInternal();
 app.MapAiChatProxy();
 
 app.Run();

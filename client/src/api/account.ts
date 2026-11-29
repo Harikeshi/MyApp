@@ -1,7 +1,7 @@
 // Вход, регистрация и сброс пароля. Эти запросы идут без токена (кроме /me и /logout),
 // поэтому не через http.ts: ошибки здесь разбираются по-своему (коды Identity и captcha).
 import { ApiError, getJson, postJson, putJson } from "./http";
-import { getToken } from "./session";
+import { CSRF_HEADER } from "./session";
 
 export interface Profile {
   name: string;
@@ -61,16 +61,14 @@ async function fail(res: Response): Promise<never> {
   throw new ApiError(res.status, errorText(res.status, await readBody(res)));
 }
 
-export interface Tokens {
-  accessToken: string;
-  refreshToken: string;
-}
-
-/** Возвращает токен доступа и refresh-токен (по нему сессия продлевается). captchaToken: undefined — captcha на странице отключена. */
-export async function login(email: string, password: string, captchaToken?: string): Promise<Tokens> {
-  const res = await post("/login", { email, password }, captchaToken);
+/**
+ * Вход. Возвращает токен доступа (JWT). Refresh-токен сервер кладёт в HttpOnly cookie, страница его не видит.
+ * captchaToken: undefined значит captcha на странице отключена.
+ */
+export async function login(email: string, password: string, captchaToken?: string): Promise<string> {
+  const res = await post("/auth/login", { email, password, client: "web" }, captchaToken);
   if (!res.ok) return fail(res);
-  return (await res.json()) as Tokens;
+  return ((await res.json()) as { accessToken: string }).accessToken;
 }
 
 export async function register(
@@ -118,11 +116,14 @@ export const updateName = (displayName: string) => putJson<Profile>("/account/na
  */
 export const deleteAccount = (password: string) => postJson<void>("/account/delete", { password });
 
-/** Выход на сервере (отзывает refresh-токены). Ошибки не важны: клиент выходит в любом случае. */
+/**
+ * Выход на сервере: закрывает сессию и стирает cookie. Работает и с истёкшим токеном доступа (сессию находит по cookie).
+ * Ошибки не важны: клиент выходит в любом случае.
+ */
 export async function logoutRequest(): Promise<void> {
   try {
-    await fetch("/logout", { method: "POST", headers: { Authorization: `Bearer ${getToken() ?? ""}` } });
+    await fetch("/auth/logout", { method: "POST", headers: CSRF_HEADER, credentials: "same-origin" });
   } catch {
-    /* нет сети: выходим локально */
+    // нет связи: токен доступа и так живёт в памяти страницы и пропадёт; cookie доживёт до срока
   }
 }

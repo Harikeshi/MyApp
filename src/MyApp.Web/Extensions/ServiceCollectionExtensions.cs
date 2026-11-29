@@ -1,8 +1,10 @@
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using MyApp.Application.Abstractions;
+using MyApp.Web.Internal;
 using MyApp.Web.Security;
 using MyApp.Web.Services;
 using Serilog;
@@ -48,8 +50,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<RegistrationGate>();
         services.AddAppRateLimiting();
 
-        // чаты: пересылка /api/** отдельному сервису AiChat
-        services.AddAiChatProxy(cfg);
+        // отдельные сервисы: чаты (AiChat) и новости (MyApp.News.Api): пересылка запросов и служебные вызовы между сервисами
+        services.AddServiceProxy(cfg);
+        services.AddInternalServices(cfg);
 
         return services;
     }
@@ -76,37 +79,14 @@ public static class ServiceCollectionExtensions
                     });
             });
 
-            // комментарии и жалобы к новостям (в криптотеме много спама); лимит на IP
-            o.AddPolicy("news-comments", http =>
-            {
-                var limit = http.RequestServices.GetRequiredService<IConfiguration>()
-                    .GetValue("RateLimit:NewsCommentsPerMinute", 10);
+            // Обычное API (задачи, проекты, заметки): лимит на пользователя, без входа на IP.
+            o.AddPolicy("api", http => PerUser(http, "RateLimit:ApiPerMinute", 300));
 
-                return RateLimitPartition.GetFixedWindowLimiter(
-                    http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                    _ => new FixedWindowRateLimiterOptions
-                    {
-                        PermitLimit = limit,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0
-                    });
-            });
+            // загрузка картинок заметок: тяжёлые запросы
+            o.AddPolicy("upload", http => PerUser(http, "RateLimit:UploadPerMinute", 20));
 
-            // перевод новостей (каждый новый перевод это платный запрос к модели); лимит на IP
-            o.AddPolicy("news-translate", http =>
-            {
-                var limit = http.RequestServices.GetRequiredService<IConfiguration>()
-                    .GetValue("RateLimit:NewsTranslatePerMinute", 10);
-
-                return RateLimitPartition.GetFixedWindowLimiter(
-                    http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                    _ => new FixedWindowRateLimiterOptions
-                    {
-                        PermitLimit = limit,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0
-                    });
-            });
+            // поиск (запросы с подстрокой в базе и в списке чатов)
+            o.AddPolicy("search", http => PerUser(http, "RateLimit:SearchPerMinute", 60));
 
             o.OnRejected = (ctx, ct) =>
             {
@@ -119,5 +99,22 @@ public static class ServiceCollectionExtensions
         });
 
         return services;
+    }
+
+    /// <summary>Окно в минуту на пользователя (по id из токена); без токена на IP.</summary>
+    private static RateLimitPartition<string> PerUser(HttpContext http, string setting, int defaultLimit)
+    {
+        var limit = http.RequestServices.GetRequiredService<IConfiguration>().GetValue(setting, defaultLimit);
+        var user = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var key = user is not null ? $"u:{user}" : $"ip:{http.Connection.RemoteIpAddress}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"{setting}:{key}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = limit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
     }
 }

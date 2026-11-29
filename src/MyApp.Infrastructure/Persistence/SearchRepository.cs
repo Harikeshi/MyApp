@@ -4,7 +4,7 @@ using MyApp.Application.Search;
 
 namespace MyApp.Infrastructure.Persistence;
 
-public class SearchRepository(AppDbContext db) : ISearchRepository
+public class SearchRepository(TasksDbContext db) : ISearchRepository
 {
     public async Task<SearchResponse> SearchAsync(string userId, string query, int take, CancellationToken ct)
     {

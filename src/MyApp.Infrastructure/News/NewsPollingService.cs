@@ -54,7 +54,7 @@ public sealed class NewsPollingService(
         List<int> ids;
         using (var scope = scopes.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
             ids = await db.NewsSources.AsNoTracking().Where(s => s.IsEnabled).Select(s => s.Id).ToListAsync(ct);
         }
 
@@ -63,7 +63,7 @@ public sealed class NewsPollingService(
         {
             ct.ThrowIfCancellationRequested();
             using var scope = scopes.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
 
             var src = await db.NewsSources.FirstOrDefaultAsync(s => s.Id == id, ct);
             if (src is null) continue;
@@ -98,7 +98,7 @@ public sealed class NewsPollingService(
     }
 
     /// <summary>Добавляет новые новости в контекст (без SaveChanges) и возвращает их число.</summary>
-    private async Task<int> PollSourceAsync(AppDbContext db, NewsSource src, CancellationToken ct)
+    private async Task<int> PollSourceAsync(NewsDbContext db, NewsSource src, CancellationToken ct)
     {
         var o = options.Value;
         var client = httpFactory.CreateClient(HttpClientName);

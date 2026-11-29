@@ -6,21 +6,23 @@ import Stats from "./features/stats/Stats";
 import Todos from "./features/todos/Todos";
 import News from "./features/news/NewsTab";
 import Notes, { type NoteFocus } from "./features/notes/NotesTab";
+import UserTab from "./features/user/UserTab";
 import SearchBox, { type NavTarget } from "./features/search/SearchBox";
 import { type TodoFocus } from "./features/todos/Todos";
 import type { ChatFocus } from "./features/chats/Chats";
 
-type Tab = "todos" | "notes" | "stats" | "chats" | "news" | "settings";
+type Tab = "todos" | "user" | "notes" | "stats" | "chats" | "news" | "settings";
 
 const TABS: { id: Exclude<Tab, "settings">; label: string }[] = [
   { id: "todos", label: "Задачи" },
+  { id: "user", label: "Пользователь" },
   { id: "notes", label: "Заметки" },
   { id: "stats", label: "Статистика" },
   { id: "chats", label: "Чаты" },
   { id: "news", label: "Новости" },
 ];
 
-const LABELS: Record<Tab, string> = { todos: "Задачи", notes: "Заметки", stats: "Статистика", chats: "Чаты", news: "Новости", settings: "Настройки" };
+const LABELS: Record<Tab, string> = { todos: "Задачи", user: "Пользователь", notes: "Заметки", stats: "Статистика", chats: "Чаты", news: "Новости", settings: "Настройки" };
 
 /** Две первые буквы имени (если имени нет — почты): «Иван» -> «ИВ». */
 function initials(name?: string, email?: string): string {
@@ -158,9 +160,12 @@ export default function Layout() {
       </header>
 
       {/* вкладке «Чаты» нужна ширина: список чатов слева, переписка справа */}
-      <main className={tab === "chats" ? "content wide chats" : tab === "todos" || tab === "notes" ? "content wide" : "content"}>
+      <main className={tab === "chats" ? "content wide chats" : tab === "todos" || tab === "notes" || tab === "user" ? "content full" : "content"}>
         <section className="panel flush" hidden={tab !== "todos"}>
           <Todos focus={todoFocus} />
+        </section>
+        <section className="panel flush" hidden={tab !== "user"}>
+          <UserTab active={tab === "user"} />
         </section>
         <section className="panel flush" hidden={tab !== "notes"}>
           <Notes active={tab === "notes"} focus={noteFocus} />

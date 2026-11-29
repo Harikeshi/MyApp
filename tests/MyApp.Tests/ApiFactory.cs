@@ -1,13 +1,29 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Http;
+using MyApp.Application.Abstractions;
+using MyApp.Infrastructure.Auth;
+using MyApp.Web.Internal;
 using MyApp.Infrastructure.Identity;
 using MyApp.Infrastructure.Persistence; 
 using MyApp.Web.Services;
@@ -18,6 +34,9 @@ public class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly SqliteConnection _conn = new("DataSource=:memory:");
 
+    // Ключ «сервиса новостей» для тестов: им подписываются служебные токены, которые MyApp принимает на /internal/**.
+    private readonly ECDsa _newsKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -26,9 +45,27 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             _conn.Open();
-            services.AddDbContext<AppDbContext>(o => o.UseSqlite(_conn));
+            // три модуля на одном соединении: SQLite в памяти (схемы accounts, tasks, news он игнорирует)
+            services.AddDbContext<AccountsDbContext>(o => o.UseSqlite(_conn));
+            services.AddDbContext<TasksDbContext>(o => o.UseSqlite(_conn));
             services.AddSingleton<CapturingEmailSender>();
             services.AddSingleton<IEmailSender<ApplicationUser>>(sp => sp.GetRequiredService<CapturingEmailSender>());
+
+            // Сервис новостей в тестах не запущен: его служебные вызовы подменяем заглушкой, а его открытые ключи
+            // вместо загрузки по сети берём из ключа теста.
+            services.RemoveAll<IUserDataPurger>();
+            services.AddScoped<IUserDataPurger, TasksDataPurger>();
+            services.AddSingleton<FakeNewsPurger>();
+            services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<FakeNewsPurger>());
+            services.PostConfigure<JwtBearerOptions>(InternalServices.NewsScheme, o =>
+            {
+                var config = new OpenIdConnectConfiguration { Issuer = "cupboard-news" };
+                config.SigningKeys.Add(new ECDsaSecurityKey(_newsKey) { KeyId = "news-test" });
+                o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(config);
+            });
+
+            // TestServer не сообщает адрес клиента, а /internal/** пускает только loopback: подставляем 127.0.0.1
+            services.AddSingleton<IStartupFilter, LoopbackStartupFilter>();
 
             // в тестах AiChat не запущен: очистку его данных подменяем заглушкой
             services.AddSingleton<FakeChatDataCleaner>();
@@ -39,6 +76,29 @@ public class ApiFactory : WebApplicationFactory<Program>
     public CapturingEmailSender Emails => Services.GetRequiredService<CapturingEmailSender>();
 
     public FakeChatDataCleaner ChatCleaner => Services.GetRequiredService<FakeChatDataCleaner>();
+
+    public FakeNewsPurger NewsPurger => Services.GetRequiredService<FakeNewsPurger>();
+
+    /// <summary>Служебный токен «от сервиса новостей» (подписан ключом теста, который MyApp считает ключом новостей).</summary>
+    public string CreateNewsServiceToken(string scope = "users:names", string audience = "cupboard-main", string tokenUse = "service")
+    {
+        var now = DateTime.UtcNow;
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "cupboard-news",
+            IssuedAt = now,
+            NotBefore = now,
+            Expires = now.AddMinutes(1),
+            SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(_newsKey) { KeyId = "news-test" }, SecurityAlgorithms.EcdsaSha256),
+            Claims = new Dictionary<string, object>
+            {
+                ["sub"] = "service:cupboard-news",
+                ["token_use"] = tokenUse,
+                ["scope"] = scope,
+                ["aud"] = audience
+            }
+        });
+    }
 
     public const string DefaultPassword = "Test123!xyz";
 
@@ -60,7 +120,8 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     public async Task<LoginTokens> LoginAsync(string email, string password = DefaultPassword)
     {
-        var response = await CreateClient().PostAsJsonAsync("/login", new { email, password });
+        // client = mobile: refresh-токен приходит в теле ответа (браузер получил бы его только в cookie)
+        var response = await CreateClient().PostAsJsonAsync("/auth/login", new { email, password, client = "mobile" });
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<LoginTokens>())!;
     }
@@ -77,17 +138,57 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         var host = base.CreateHost(builder);
         using var scope = host.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+        // Таблицы создаёт каждый контекст отдельно: EnsureCreated второго контекста увидел бы уже созданные таблицы
+        // первого и ничего не сделал бы, поэтому вызываем создание таблиц напрямую.
+        var sp = scope.ServiceProvider;
+        foreach (DbContext context in new DbContext[]
+                 {
+                     sp.GetRequiredService<AccountsDbContext>(),
+                     sp.GetRequiredService<TasksDbContext>()
+                 })
+            context.GetService<IRelationalDatabaseCreator>().CreateTables();
         return host;
     } 
 
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) _conn.Dispose();
+        if (disposing)
+        {
+            _conn.Dispose();
+            _newsKey.Dispose();
+        }
     }
 
     public record LoginTokens(string AccessToken, string RefreshToken);
+
+    /// <summary>Заглушка вызова сервиса новостей при удалении аккаунта.</summary>
+    public class FakeNewsPurger : IUserDataPurger
+    {
+        public string Module => "news";
+        public List<string> Purged { get; } = [];
+        public bool Fail { get; set; }
+
+        public Task PurgeAsync(string userId, CancellationToken ct)
+        {
+            if (Fail) throw new HttpRequestException("сервис новостей недоступен");
+            Purged.Add(userId);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class LoopbackStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((ctx, nextMiddleware) =>
+            {
+                ctx.Connection.RemoteIpAddress ??= IPAddress.Loopback;
+                return nextMiddleware();
+            });
+            next(app);
+        };
+    }
 
     public class FakeChatDataCleaner : IChatDataCleaner
     {

@@ -8,7 +8,7 @@ public static class NoteEndpoints
 {
     public static IEndpointRouteBuilder MapNotes(this IEndpointRouteBuilder app)
     {
-        var notes = app.MapGroup("/notes").RequireAuthorization();
+        var notes = app.MapGroup("/notes").RequireAuthorization().RequireRateLimiting("api");
 
         // список без содержимого: [{ id, title, tag, updatedAt, preview }]
         notes.MapGet("/", (NoteService service, CancellationToken ct) => service.ListAsync(ct));
@@ -47,7 +47,7 @@ public static class NoteEndpoints
             }
 
             return (await service.AddImageAsync(buffer.ToArray(), ct)).ToResult(id => Results.Ok(new { id }));
-        });
+        }).RequireRateLimiting("upload");
 
         // картинка отдаётся только автору (нужен токен), тип определён по содержимому
         notes.MapGet("/images/{id:int}", async (int id, HttpContext http, NoteService service, CancellationToken ct) =>

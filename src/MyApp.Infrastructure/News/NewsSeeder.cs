@@ -153,7 +153,7 @@ public sealed class NewsSeeder(
         try
         {
             using var scope = scopes.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
 
             var existing = (await db.NewsSources.Select(s => s.FeedUrl).ToListAsync(ct)).ToHashSet();
             var missing = Defaults.Where(d => !existing.Contains(d.FeedUrl)).ToList();

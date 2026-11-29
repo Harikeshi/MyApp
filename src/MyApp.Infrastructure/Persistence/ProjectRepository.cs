@@ -4,11 +4,13 @@ using MyApp.Domain.Todos;
 
 namespace MyApp.Infrastructure.Persistence;
 
-public class ProjectRepository(AppDbContext db) : IProjectRepository
+public class ProjectRepository(TasksDbContext db) : IProjectRepository
 {
     public async Task<IReadOnlyList<Project>> ListVisibleAsync(string userId, CancellationToken ct) =>
         await db.Projects.AsNoTracking()
             .Include(p => p.Members)
+            .Include(p => p.Branches)
+            .AsSplitQuery()                 // две коллекции: отдельными запросами, без перемножения строк
             .VisibleTo(userId)
             .OrderBy(p => p.Name)
             .ThenBy(p => p.Id)
@@ -17,6 +19,8 @@ public class ProjectRepository(AppDbContext db) : IProjectRepository
     public Task<Project?> FindVisibleAsync(int id, string userId, CancellationToken ct) =>
         db.Projects
             .Include(p => p.Members)
+            .Include(p => p.Branches)
+            .AsSplitQuery()
             .VisibleTo(userId)
             .FirstOrDefaultAsync(p => p.Id == id, ct);
 

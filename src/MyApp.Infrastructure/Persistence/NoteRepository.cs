@@ -5,7 +5,7 @@ using MyApp.Domain.Notes;
 
 namespace MyApp.Infrastructure.Persistence;
 
-public class NoteRepository(AppDbContext db) : INoteRepository
+public class NoteRepository(TasksDbContext db) : INoteRepository
 {
     public const int PreviewLength = 120;
 

@@ -16,7 +16,7 @@ public class TodoServiceTests
         var store = new FakeStore();
 
         var result = await ServiceFor("u1", store)
-            .CreateAsync("  Купить молоко ", null, Priority.High, null, null, default);
+            .CreateAsync("  Купить молоко ", null, Priority.High, null, null, null, default);
 
         Assert.True(result.IsOk);
         var created = result.Value!;
@@ -34,7 +34,7 @@ public class TodoServiceTests
         var store = new FakeStore();
         var due = new DateTime(2027, 1, 5, 9, 15, 0, DateTimeKind.Utc);
 
-        var result = await ServiceFor("u1", store).CreateAsync("a", due, Priority.Normal, null, null, default);
+        var result = await ServiceFor("u1", store).CreateAsync("a", due, Priority.Normal, null, null, null, default);
 
         Assert.Equal(due, result.Value!.DueAt);
     }
@@ -44,7 +44,7 @@ public class TodoServiceTests
     {
         var store = new FakeStore();
 
-        var result = await ServiceFor("u1", store).CreateAsync("a", null, Priority.Normal, "u2", null, default);
+        var result = await ServiceFor("u1", store).CreateAsync("a", null, Priority.Normal, "u2", null, null, default);
 
         Assert.Equal(OutcomeStatus.Invalid, result.Status);
         Assert.Empty(store.Items);
@@ -57,14 +57,14 @@ public class TodoServiceTests
         var projectId = store.AddProject("u1", members: ["u2"]);
         var service = ServiceFor("u1", store);
 
-        Assert.True((await service.CreateAsync("a", null, Priority.Normal, "u1", null, default)).IsOk);
-        var inProject = await service.CreateAsync("b", null, Priority.Normal, "u2", projectId, default);
+        Assert.True((await service.CreateAsync("a", null, Priority.Normal, "u1", null, null, default)).IsOk);
+        var inProject = await service.CreateAsync("b", null, Priority.Normal, "u2", projectId, null, default);
 
         Assert.True(inProject.IsOk);
         Assert.Equal(projectId, inProject.Value!.ProjectId);
         Assert.Equal("u2", inProject.Value.AssigneeId);
         Assert.Equal(OutcomeStatus.Invalid,
-            (await service.CreateAsync("c", null, Priority.Normal, "u3", projectId, default)).Status);
+            (await service.CreateAsync("c", null, Priority.Normal, "u3", projectId, null, default)).Status);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class TodoServiceTests
         var store = new FakeStore();
         var projectId = store.AddProject("u2", members: []);
 
-        var result = await ServiceFor("u1", store).CreateAsync("a", null, Priority.Normal, null, projectId, default);
+        var result = await ServiceFor("u1", store).CreateAsync("a", null, Priority.Normal, null, projectId, null, default);
 
         Assert.Equal(OutcomeStatus.NotFound, result.Status);
     }
@@ -85,7 +85,7 @@ public class TodoServiceTests
         store.Add(NewTodo("u2", "чужая"));
         var foreignId = store.Items[0].Id;
 
-        var result = await ServiceFor("u1", store).UpdateAsync(foreignId, "новое", null, Priority.Low, null, default);
+        var result = await ServiceFor("u1", store).UpdateAsync(foreignId, "новое", null, Priority.Low, null, null, default);
 
         Assert.Equal(OutcomeStatus.NotFound, result.Status);
         Assert.Equal("чужая", store.Items[0].Title);
@@ -101,7 +101,7 @@ public class TodoServiceTests
         var service = ServiceFor("u2", store);
 
         Assert.True((await service.SetDoneAsync(id, true, default)).IsOk);
-        Assert.Equal(OutcomeStatus.Forbidden, (await service.UpdateAsync(id, "x", null, Priority.Normal, null, default)).Status);
+        Assert.Equal(OutcomeStatus.Forbidden, (await service.UpdateAsync(id, "x", null, Priority.Normal, null, null, default)).Status);
         Assert.Equal(OutcomeStatus.Forbidden, (await service.DeleteAsync(id, default)).Status);
 
         Assert.True(store.Items[0].IsDone);
@@ -117,7 +117,7 @@ public class TodoServiceTests
         var id = store.Items[0].Id;
         var service = ServiceFor("u1", store);
 
-        var updated = await service.UpdateAsync(id, "правка", null, Priority.High, "u2", default);
+        var updated = await service.UpdateAsync(id, "правка", null, Priority.High, "u2", null, default);
         Assert.True(updated.IsOk);
         Assert.Equal("правка", updated.Value!.Title);
         Assert.Equal("u2", updated.Value.AssigneeId);
@@ -134,7 +134,7 @@ public class TodoServiceTests
         var id = store.Items[0].Id;
         var due = new DateTime(2027, 2, 1, 8, 0, 0, DateTimeKind.Utc);
 
-        var result = await ServiceFor("u1", store).UpdateAsync(id, "b", due, Priority.High, "u1", default);
+        var result = await ServiceFor("u1", store).UpdateAsync(id, "b", due, Priority.High, "u1", null, default);
 
         Assert.True(result.IsOk);
         var todo = store.Items[0];
@@ -227,7 +227,7 @@ public class TodoServiceTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private sealed class FakeStore : ITodoRepository, IProjectRepository, IUserDirectory, IUnitOfWork
+    private sealed class FakeStore : ITodoRepository, IProjectRepository, IUserDirectory, ITasksUnitOfWork
     {
         private int _nextId;
         private int _nextProjectId;
@@ -267,6 +267,14 @@ public class TodoServiceTests
         public Task<TodoEntry?> FindAsync(int id, string userId, CancellationToken ct) =>
             Task.FromResult(Items.Where(t => t.Id == id && Visible(t, userId)).Select(Entry).FirstOrDefault());
 
+        public Task<IReadOnlyList<TodoEntry>> ListAllAsync(string userId, bool includeDone, int take, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TodoEntry>>(Items
+                .Where(t => Visible(t, userId) && (includeDone || !t.IsDone)).Take(take).Select(Entry).ToList());
+
+        public Task<IReadOnlyList<TodoEntry>> ListRangeAsync(string userId, DateTime fromUtc, DateTime toUtc, int take, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TodoEntry>>(Items
+                .Where(t => Visible(t, userId) && t.DueAt >= fromUtc && t.DueAt < toUtc).Take(take).Select(Entry).ToList());
+
         public void Add(TodoItem todo)
         {
             // Id выдаёт база; в заглушке выставляем его сами (сеттер закрыт)
@@ -303,7 +311,7 @@ public class TodoServiceTests
         public Task<IReadOnlySet<string>> ExistingIdsAsync(IReadOnlyCollection<string> ids, CancellationToken ct) =>
             Task.FromResult<IReadOnlySet<string>>(ids.ToHashSet());
 
-        // ---- IUnitOfWork ----
+        // ---- ITasksUnitOfWork ----
         public Task<int> SaveChangesAsync(CancellationToken ct = default)
         {
             SaveCount++;

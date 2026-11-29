@@ -1,42 +1,79 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import {
+  forwardRef,
+  useDeferredValue,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
 import { ApiError, errorMessage } from "../../api/http";
 import { NOTE_TAGS, uploadNoteImage, type NoteInput, type NoteTag } from "../../api/notes";
 import ConfirmDialog from "../chats/ConfirmDialog";
+import DrawingDialog from "./DrawingDialog";
 import { imageToBlob } from "./images";
+import { FONT_SIZES } from "./mdPlugins";
 import NoteMarkdown from "./NoteMarkdown";
+import { indexOfLine, lineAt, scrollTextareaTo } from "./textareaScroll";
 
 const COLORS = ["#c62828", "#e65100", "#1b7f3b", "#2457d6", "#7b1fa2", "#667085"];
 const MAX_CONTENT = 9_000_000; // сервер принимает до 10 000 000 символов
+
+const TABLE_TEMPLATE = "| Колонка 1 | Колонка 2 | Колонка 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n";
+
+export type EditorMode = "text" | "preview" | "split";
+
+/** Что редактор умеет по просьбе вкладки (поиск внутри заметки, возврат к месту при выходе). */
+export interface NoteEditorHandle {
+  /** Выделяет следующее (или предыдущее) вхождение в тексте; возвращает, сколько их всего. */
+  find: (query: string, backwards: boolean) => number;
+  /** Номер строки с курсором: по нему просмотр прокручивается к тому же месту. */
+  getCaretLine: () => number;
+}
 
 interface Props {
   initialTitle: string;
   initialTag: NoteTag;
   initialText: string;
+  /** С какой строки начать (место, которое было на экране в просмотре). */
+  initialLine?: number | null;
+  /** Сохраняет запись. Форма остаётся открытой: можно сразу продолжать править. */
   onSave: (input: NoteInput) => Promise<void>;
-  onCancel: () => void;
+  onClose: () => void;
   /** Сообщает, есть ли несохранённые изменения (вкладка спрашивает подтверждение при уходе). */
   onDirtyChange: (dirty: boolean) => void;
 }
 
 /**
- * Форма записи: название, тег и текст в Markdown (цвет, картинки, Tab для отступа). Пока не нажато «Сохранить»,
- * запись только правится в форме и в базу не попадает.
+ * Форма записи: название, тег и текст в Markdown. Сохранение не закрывает форму. Режимы: «Текст», «Просмотр»
+ * (одна кнопка переключает) и «Рядом» на широком экране. Alt+↑/↓ двигает строку, Tab ставит отступ,
+ * рисунок можно нарисовать с нуля или дорисовать на уже вставленной картинке.
  */
-export default function NoteEditor({ initialTitle, initialTag, initialText, onSave, onCancel, onDirtyChange }: Props) {
+const NoteEditor = forwardRef<NoteEditorHandle, Props>(function NoteEditor(
+  { initialTitle, initialTag, initialText, initialLine = null, onSave, onClose, onDirtyChange },
+  handleRef,
+) {
   const [title, setTitle] = useState(initialTitle);
   const [tag, setTag] = useState<NoteTag>(initialTag);
   const [text, setText] = useState(initialText);
-  const [preview, setPreview] = useState(false);
+  // то, что лежит в базе: после каждого сохранения обновляется, и «несохранённых изменений» снова нет
+  const [saved, setSaved] = useState({ title: initialTitle, tag: initialTag, text: initialText });
+  const [mode, setMode] = useState<EditorMode>("text");
   const [busy, setBusy] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [drawing, setDrawing] = useState<{ src: string | null } | null>(null);
 
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const trapTab = useRef(true); // Esc отпускает Tab, чтобы клавиатурой можно было выйти из поля
 
-  const dirty = title !== initialTitle || tag !== initialTag || text !== initialText;
+  const dirty = title !== saved.title || tag !== saved.tag || text !== saved.text;
+  const previewText = useDeferredValue(text); // просмотр рядом отстаёт на кадр, но не тормозит набор
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -51,7 +88,47 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  /** Заменяет участок текста (через execCommand, чтобы работали Ctrl+Z и Ctrl+Y) и ставит выделение. */
+  // открыли правку из просмотра: ставим курсор и прокручиваем к тому месту, которое было на экране
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el || initialLine === null) return;
+    const frame = requestAnimationFrame(() => {
+      const index = indexOfLine(el.value, initialLine);
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(index, index);
+      scrollTextareaTo(el, index);
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useImperativeHandle(handleRef, () => ({
+    getCaretLine: () => lineAt(areaRef.current?.value ?? "", areaRef.current?.selectionStart ?? 0),
+    find: (query, backwards) => {
+      const el = areaRef.current;
+      if (!el || !query) return 0;
+      const hay = el.value.toLowerCase();
+      const q = query.toLowerCase();
+
+      let count = 0;
+      for (let i = hay.indexOf(q); i !== -1; i = hay.indexOf(q, i + q.length)) count++;
+      if (count === 0) return 0;
+
+      let at = backwards ? hay.lastIndexOf(q, Math.max(0, el.selectionStart - 1)) : hay.indexOf(q, el.selectionEnd);
+      if (at === -1) at = backwards ? hay.lastIndexOf(q) : hay.indexOf(q); // по кругу
+      if (mode === "preview") setMode("text"); // выделение видно только в поле текста
+
+      requestAnimationFrame(() => {
+        el.focus({ preventScroll: true });
+        el.setSelectionRange(at, at + q.length);
+        scrollTextareaTo(el, Math.max(0, at - 40));
+      });
+      return count;
+    },
+  }));
+
+  // ---------- правка текста (через execCommand, чтобы работали Ctrl+Z и Ctrl+Y) ----------
+
   const replace = (start: number, end: number, value: string, selStart: number, selEnd: number) => {
     const el = areaRef.current;
     if (!el) return;
@@ -69,14 +146,14 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
     return { s: el.selectionStart, e: el.selectionEnd, value: el.value };
   };
 
-  /** Обрамляет выделенный текст (или заготовку, если ничего не выделено). */
   const wrap = (before: string, after: string, placeholder: string) => {
     const { s, e, value } = selection();
     const chosen = value.slice(s, e) || placeholder;
     replace(s, e, before + chosen + after, s + before.length, s + before.length + chosen.length);
   };
 
-  /** Ставит префикс перед каждой выделенной строкой. */
+  const style = (property: string, value: string) => wrap(`<span style="${property}:${value}">`, "</span>", "текст");
+
   const prefixLines = (prefix: string) => {
     const { s, e, value } = selection();
     const start = value.lastIndexOf("\n", s - 1) + 1;
@@ -100,6 +177,25 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
     const insert = `${lead}${md}\n`;
     replace(s, e, insert, s + insert.length, s + insert.length);
   };
+
+  const insertTable = () => {
+    const { s, e, value } = selection();
+    const lead = s > 0 && value[s - 1] !== "\n" ? "\n\n" : "";
+    const insert = lead + TABLE_TEMPLATE;
+    const first = s + lead.length + 2; // выделяем «Колонка 1», чтобы сразу вписать своё
+    replace(s, e, insert, first, first + "Колонка 1".length);
+  };
+
+  const insertCallout = (kind: string) => {
+    const { s, e, value } = selection();
+    const lead = s > 0 && value[s - 1] !== "\n" ? "\n\n" : "";
+    const body = "текст врезки";
+    const insert = `${lead}> [!${kind}]\n> ${body}\n`;
+    const bodyStart = s + lead.length + `> [!${kind}]\n> `.length;
+    replace(s, e, insert, bodyStart, bodyStart + body.length);
+  };
+
+  // ---------- картинки и рисование ----------
 
   const uploadImages = async (files: File[]) => {
     setError(null);
@@ -131,8 +227,57 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
     void uploadImages(images);
   };
 
+  /** Рисунок готов: новая картинка вставляется в текст, а при «дорисовке» заменяет прежнюю везде, где она вставлена. */
+  const finishDrawing = async (image: Blob) => {
+    const url = await uploadNoteImage(image);
+    const source = drawing?.src ?? null;
+    if (source === null) {
+      setDrawing(null);
+      setMode((m) => (m === "preview" ? "text" : m));
+      requestAnimationFrame(() => insertAtCursor(`![рисунок](${url})`));
+    } else {
+      setText((t) => t.split(source).join(url)); // прежняя картинка без ссылок будет удалена сервером при сохранении
+      setDrawing(null);
+    }
+  };
+
+  // ---------- клавиши ----------
+
+  /** Alt+↑ / Alt+↓: строка (или выделенные строки) меняется местами с соседней. */
+  const moveLines = (direction: -1 | 1) => {
+    const { s, e, value } = selection();
+    const last = e > s && value[e - 1] === "\n" ? e - 1 : e;
+    const start = value.lastIndexOf("\n", s - 1) + 1;
+    const nl = value.indexOf("\n", last);
+    const end = nl === -1 ? value.length : nl;
+    const block = value.slice(start, end);
+
+    if (direction === -1) {
+      if (start === 0) return;
+      const prevStart = value.lastIndexOf("\n", start - 2) + 1;
+      const prev = value.slice(prevStart, start - 1);
+      replace(prevStart, end, `${block}\n${prev}`, s - prev.length - 1, e - prev.length - 1);
+    } else {
+      if (end >= value.length) return;
+      const nextNl = value.indexOf("\n", end + 1);
+      const nextEnd = nextNl === -1 ? value.length : nextNl;
+      const next = value.slice(end + 1, nextEnd);
+      replace(start, nextEnd, `${next}\n${block}`, s + next.length + 1, e + next.length + 1);
+    }
+  };
+
   /** Tab ставит табуляцию; на нескольких строках сдвигает их, Shift+Tab убирает отступ. Esc отпускает Tab. */
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      void save();
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      moveLines(e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
     if (e.key === "Escape") {
       trapTab.current = false;
       return;
@@ -146,7 +291,7 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
       return;
     }
 
-    const last = en > s && value[en - 1] === "\n" ? en - 1 : en; // выделение кончается переводом строки: следующую строку не трогаем
+    const last = en > s && value[en - 1] === "\n" ? en - 1 : en;
     const start = value.lastIndexOf("\n", s - 1) + 1;
     const nl = value.indexOf("\n", last);
     const end = nl === -1 ? value.length : nl;
@@ -170,10 +315,12 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
     replace(start, end, lines.join("\n"), Math.max(start, s + first), Math.max(start, en + total));
   };
 
+  // ---------- сохранение и выход ----------
+
   const save = async () => {
     if (busy || uploading > 0 || !title.trim()) return;
     if (text.length > MAX_CONTENT) {
-      setError("Запись слишком большая.");
+      setError("Заметка слишком большая.");
       return;
     }
 
@@ -181,54 +328,68 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
     setError(null);
     try {
       await onSave({ title: title.trim(), tag, content: text });
+      setSaved({ title, tag, text });        // форма остаётся открытой
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 2500);
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
       setBusy(false);
     }
   };
 
-  const cancel = () => (dirty ? setConfirmCancel(true) : onCancel());
+  const close = () => (dirty ? setConfirmClose(true) : onClose());
   const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault(); // кнопки панели не отнимают у текста выделение
-  const tools = !preview;
+
+  const showText = mode !== "preview";
+  const showPreview = mode !== "text";
+  const tools = showText;
 
   return (
     <div className="nt-editor">
-      <input
-        type="text"
-        className="nt-title-input"
-        value={title}
-        maxLength={200}
-        placeholder="Название заметки"
-        autoFocus={initialTitle === ""}
-        onChange={(e) => setTitle(e.target.value)}
-      />
-
-      <div className="nt-tags" role="radiogroup" aria-label="Тег">
-        {NOTE_TAGS.map((t) => (
-          <button
-            key={t.value}
-            type="button"
-            role="radio"
-            aria-checked={tag === t.value}
-            className={tag === t.value ? `nt-tag nt-tag-${t.value} on` : `nt-tag nt-tag-${t.value}`}
-            onClick={() => setTag(t.value)}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="nt-edit-head">
+        <input
+          type="text"
+          className="nt-title-input"
+          value={title}
+          maxLength={200}
+          placeholder="Название заметки"
+          autoFocus={initialTitle === ""}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <div className="nt-tags" role="radiogroup" aria-label="Тег">
+          {NOTE_TAGS.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              role="radio"
+              aria-checked={tag === t.value}
+              className={tag === t.value ? `nt-tag nt-tag-${t.value} on` : `nt-tag nt-tag-${t.value}`}
+              onClick={() => setTag(t.value)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="nt-toolbar" role="toolbar" aria-label="Форматирование">
-        <div className="nt-modes" role="group" aria-label="Режим">
-          <button type="button" className={preview ? "" : "on"} onClick={() => setPreview(false)}>
-            Текст
-          </button>
-          <button type="button" className={preview ? "on" : ""} onClick={() => setPreview(true)}>
-            Просмотр
-          </button>
-        </div>
+        {/* одна кнопка: показывает, куда переключит */}
+        <button type="button" className="nt-modebtn" onClick={() => setMode(mode === "text" ? "preview" : "text")}>
+          {mode === "text" ? "👁 Просмотр" : "✎ Текст"}
+        </button>
+        <button
+          type="button"
+          className={mode === "split" ? "nt-splitbtn on" : "nt-splitbtn"}
+          title="Текст и просмотр рядом"
+          onClick={() => setMode(mode === "split" ? "text" : "split")}
+        >
+          ◫ Рядом
+        </button>
+
         {tools && (
           <>
+            <span className="nt-sep" />
             <button type="button" title="Жирный" onMouseDown={keepFocus} onClick={() => wrap("**", "**", "текст")}>
               <b>Ж</b>
             </button>
@@ -247,12 +408,59 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
             <button type="button" title="Список задач" onMouseDown={keepFocus} onClick={() => prefixLines("- [ ] ")}>
               ☑
             </button>
+            <button type="button" title="Цитата" onMouseDown={keepFocus} onClick={() => prefixLines("> ")}>
+              ❝
+            </button>
             <button type="button" title="Код" onMouseDown={keepFocus} onClick={() => wrap("`", "`", "код")}>
               {"</>"}
             </button>
             <button type="button" title="Ссылка" onMouseDown={keepFocus} onClick={link}>
               🔗
             </button>
+            <button type="button" title="Таблица" onMouseDown={keepFocus} onClick={insertTable}>
+              ▦ Таблица
+            </button>
+            <select
+              className="nt-fontsel"
+              aria-label="Врезка"
+              title="Врезка (рамка с заголовком)"
+              value=""
+              onChange={(e) => e.target.value && insertCallout(e.target.value)}
+            >
+              <option value="">Врезка</option>
+              <option value="NOTE">Заметка</option>
+              <option value="TIP">Совет</option>
+              <option value="IMPORTANT">Важно</option>
+              <option value="WARNING">Внимание</option>
+              <option value="CAUTION">Осторожно</option>
+            </select>
+            <span className="nt-sep" />
+            <select
+              className="nt-fontsel"
+              aria-label="Шрифт выделенного текста"
+              title="Шрифт выделенного текста"
+              value=""
+              onChange={(e) => e.target.value && style("font-family", e.target.value)}
+            >
+              <option value="">Шрифт</option>
+              <option value="sans-serif">Без засечек</option>
+              <option value="serif">С засечками</option>
+              <option value="monospace">Моноширинный</option>
+            </select>
+            <select
+              className="nt-fontsel"
+              aria-label="Размер выделенного текста"
+              title="Размер выделенного текста"
+              value=""
+              onChange={(e) => e.target.value && style("font-size", `${e.target.value}px`)}
+            >
+              <option value="">Размер</option>
+              {FONT_SIZES.map((n) => (
+                <option key={n} value={n}>
+                  {n} px
+                </option>
+              ))}
+            </select>
             <span className="nt-sep" />
             {COLORS.map((c) => (
               <button
@@ -263,12 +471,15 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
                 aria-label={`Цвет ${c}`}
                 style={{ background: c }}
                 onMouseDown={keepFocus}
-                onClick={() => wrap(`<span style="color:${c}">`, "</span>", "текст")}
+                onClick={() => style("color", c)}
               />
             ))}
             <span className="nt-sep" />
             <button type="button" title="Вставить картинку" onMouseDown={keepFocus} onClick={() => fileRef.current?.click()}>
               🖼 Картинка
+            </button>
+            <button type="button" title="Нарисовать рисунок" onMouseDown={keepFocus} onClick={() => setDrawing({ src: null })}>
+              🖌 Рисунок
             </button>
             <input
               ref={fileRef}
@@ -284,26 +495,33 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
             />
           </>
         )}
+        {showPreview && !tools && <span className="nt-hint">Чтобы дорисовать картинку, нажмите «✏ Дорисовать» на ней</span>}
       </div>
 
-      <textarea
-        ref={areaRef}
-        className="nt-source"
-        hidden={preview}
-        value={text}
-        spellCheck
-        placeholder="Текст в Markdown. Tab — отступ, Esc затем Tab — выйти из поля. Картинку можно вставить из буфера или перетащить."
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        onFocus={() => (trapTab.current = true)}
-        onPaste={onPaste}
-        onDrop={onDrop}
-      />
-      {preview && (
-        <div className="nt-surface">
-          {text.trim() ? <NoteMarkdown text={text} /> : <p className="nt-muted">Пока пусто</p>}
-        </div>
-      )}
+      <div className={`nt-edit-body nt-mode-${mode}`}>
+        <textarea
+          ref={areaRef}
+          className="nt-source"
+          hidden={!showText}
+          value={text}
+          spellCheck
+          placeholder="Текст в Markdown. Tab: отступ (Esc, затем Tab: выйти из поля). Alt+↑/↓: переместить строку. Ctrl+S: сохранить."
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          onFocus={() => (trapTab.current = true)}
+          onPaste={onPaste}
+          onDrop={onDrop}
+        />
+        {showPreview && (
+          <div className="nt-surface">
+            {previewText.trim() ? (
+              <NoteMarkdown text={previewText} onDrawImage={(src) => setDrawing({ src })} />
+            ) : (
+              <p className="nt-muted">Пока пусто</p>
+            )}
+          </div>
+        )}
+      </div>
 
       {error && (
         <p className="nt-error" role="alert">
@@ -315,24 +533,31 @@ export default function NoteEditor({ initialTitle, initialTag, initialText, onSa
         <button type="button" className="btn btn-primary" disabled={busy || uploading > 0 || !title.trim()} onClick={() => void save()}>
           {busy ? "Сохраняю…" : uploading > 0 ? "Загружаю картинку…" : "Сохранить"}
         </button>
-        <button type="button" className="btn" disabled={busy} onClick={cancel}>
-          Отмена
+        <button type="button" className="btn" disabled={busy} onClick={close}>
+          Закрыть
         </button>
+        {justSaved && !dirty && <span className="nt-saved">Сохранено</span>}
         {dirty && <span className="nt-unsaved">Есть несохранённые изменения</span>}
       </div>
 
-      {confirmCancel && (
+      {drawing && (
+        <DrawingDialog background={drawing.src ?? undefined} onDone={finishDrawing} onClose={() => setDrawing(null)} />
+      )}
+
+      {confirmClose && (
         <ConfirmDialog
-          title="Отменить изменения?"
-          message="Всё, что вы изменили в этой заметке, будет потеряно."
-          confirmLabel="Отменить"
-          onCancel={() => setConfirmCancel(false)}
+          title="Закрыть без сохранения?"
+          message="Всё, что вы изменили после последнего сохранения, будет потеряно."
+          confirmLabel="Закрыть"
+          onCancel={() => setConfirmClose(false)}
           onConfirm={() => {
-            setConfirmCancel(false);
-            onCancel();
+            setConfirmClose(false);
+            onClose();
           }}
         />
       )}
     </div>
   );
-}
+});
+
+export default NoteEditor;

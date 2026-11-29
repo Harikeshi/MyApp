@@ -4,7 +4,7 @@ using MyApp.Domain.Notes;
 
 namespace MyApp.Infrastructure.Persistence;
 
-public class NoteImageRepository(AppDbContext db) : INoteImageRepository
+public class NoteImageRepository(TasksDbContext db) : INoteImageRepository
 {
     public void Add(NoteImage image) => db.NoteImages.Add(image);
 

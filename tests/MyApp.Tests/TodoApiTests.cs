@@ -236,4 +236,117 @@ public class TodoApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(0, sameDay!.Overdue);     // в день срока ещё не просрочено
         Assert.Equal(1, nextDay!.Overdue);     // на следующий день просрочено
     }
+
+    // ---------- разделы, дерево, календарь ----------
+
+    private static async Task<ProjectResponse> CreateProjectAsync(HttpClient client, string name = "Релиз", string[]? members = null) =>
+        (await (await client.PostAsJsonAsync("/projects", new { name, memberIds = members ?? [] }))
+            .Content.ReadFromJsonAsync<ProjectResponse>(TestJson.Options))!;
+
+    [Fact]
+    public async Task Owner_manages_branches_and_tasks_can_be_put_in_them()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var project = await CreateProjectAsync(client);
+
+        var added = await client.PostAsJsonAsync($"/projects/{project.Id}/branches", new { name = "Дизайн" });
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        var branch = Assert.Single((await added.Content.ReadFromJsonAsync<ProjectResponse>(TestJson.Options))!.Branches);
+        Assert.Equal("Дизайн", branch.Name);
+
+        var todo = await (await client.PostAsJsonAsync("/todos",
+            new { title = "макет", projectId = project.Id, branchId = branch.Id })).Content.ReadFromJsonAsync<TodoResponse>(TestJson.Options);
+        Assert.Equal(branch.Id, todo!.BranchId);
+
+        var renamed = await client.PutAsJsonAsync($"/projects/{project.Id}/branches/{branch.Id}", new { name = "UI" });
+        Assert.Equal("UI", Assert.Single((await renamed.Content.ReadFromJsonAsync<ProjectResponse>(TestJson.Options))!.Branches).Name);
+
+        // убрали задачу из раздела через правку
+        var moved = await client.PutAsJsonAsync($"/todos/{todo.Id}",
+            new { title = "макет", dueAt = "2027-01-01T10:00:00Z", priority = "normal" });
+        Assert.Null((await moved.Content.ReadFromJsonAsync<TodoResponse>(TestJson.Options))!.BranchId);
+    }
+
+    [Fact]
+    public async Task Deleting_a_branch_keeps_its_tasks_in_the_project_without_a_branch()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var project = await CreateProjectAsync(client);
+        var withBranch = (await (await client.PostAsJsonAsync($"/projects/{project.Id}/branches", new { name = "Код" }))
+            .Content.ReadFromJsonAsync<ProjectResponse>(TestJson.Options))!;
+        var branchId = withBranch.Branches[0].Id;
+        await client.PostAsJsonAsync("/todos", new { title = "фича", projectId = project.Id, branchId });
+
+        var deleted = await client.DeleteAsync($"/projects/{project.Id}/branches/{branchId}");
+        Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+        Assert.Empty((await deleted.Content.ReadFromJsonAsync<ProjectResponse>(TestJson.Options))!.Branches);
+
+        var list = await client.GetFromJsonAsync<PagedResult<TodoResponse>>($"/todos?projectId={project.Id}", TestJson.Options);
+        Assert.Null(Assert.Single(list!.Items).BranchId);
+    }
+
+    [Fact]
+    public async Task Branch_of_another_project_or_without_a_project_is_rejected()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var first = await CreateProjectAsync(client, "Первый");
+        var second = await CreateProjectAsync(client, "Второй");
+        var branchOfFirst = (await (await client.PostAsJsonAsync($"/projects/{first.Id}/branches", new { name = "Раздел" }))
+            .Content.ReadFromJsonAsync<ProjectResponse>(TestJson.Options))!.Branches[0].Id;
+
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync("/todos", new { title = "a", projectId = second.Id, branchId = branchOfFirst })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync("/todos", new { title = "b", branchId = branchOfFirst })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_the_owner_changes_branches()
+    {
+        var alice = await factory.CreateAuthenticatedClientAsync();
+        var bob = await factory.CreateAuthenticatedClientAsync();
+        var bobId = (await (await bob.PostAsJsonAsync("/todos", new { title = "id" }))
+            .Content.ReadFromJsonAsync<TodoResponse>(TestJson.Options))!.OwnerId;
+        var project = await CreateProjectAsync(alice, "Общий", [bobId]);
+
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await bob.PostAsJsonAsync($"/projects/{project.Id}/branches", new { name = "Чужой" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await (await factory.CreateAuthenticatedClientAsync()).PostAsJsonAsync($"/projects/{project.Id}/branches", new { name = "x" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Tree_returns_open_tasks_by_default_and_done_ones_on_request()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        var open = (await (await client.PostAsJsonAsync("/todos", new { title = "открытая" })).Content.ReadFromJsonAsync<TodoResponse>(TestJson.Options))!;
+        var done = (await (await client.PostAsJsonAsync("/todos", new { title = "готовая" })).Content.ReadFromJsonAsync<TodoResponse>(TestJson.Options))!;
+        await client.PatchAsJsonAsync($"/todos/{done.Id}/done", new { isDone = true });
+
+        var byDefault = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/todos/tree", TestJson.Options);
+        Assert.Equal(new[] { open.Id }, byDefault.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetInt32()));
+        Assert.False(byDefault.GetProperty("truncated").GetBoolean());
+
+        var all = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/todos/tree?includeDone=true", TestJson.Options);
+        Assert.Equal(2, all.GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Calendar_returns_tasks_due_inside_the_range_only()
+    {
+        var client = await factory.CreateAuthenticatedClientAsync();
+        await client.PostAsJsonAsync("/todos", new { title = "в ноябре", dueAt = "2026-11-10T09:00:00Z" });
+        await client.PostAsJsonAsync("/todos", new { title = "в декабре", dueAt = "2026-12-05T09:00:00Z" });
+
+        static string Url(string from, string to) =>
+            $"/todos/calendar?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}";
+        var november = await client.GetFromJsonAsync<List<TodoResponse>>(Url("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"), TestJson.Options);
+
+        Assert.Equal("в ноябре", Assert.Single(november!).Title);
+
+        // слишком длинный диапазон обрезается до 62 дней, обратный диапазон пуст
+        Assert.Empty((await client.GetFromJsonAsync<List<TodoResponse>>(Url("2026-12-01T00:00:00Z", "2026-11-01T00:00:00Z"), TestJson.Options))!);
+        var wide = await client.GetFromJsonAsync<List<TodoResponse>>(Url("2026-01-01T00:00:00Z", "2030-01-01T00:00:00Z"), TestJson.Options);
+        Assert.Empty(wide!);                                   // обе задачи позже 62 дней от начала
+    }
 }

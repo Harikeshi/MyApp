@@ -4,7 +4,7 @@ using MyApp.Domain.News;
 namespace MyApp.Application.News;
 
 public class NewsService(
-    INewsRepository news, INewsTranslator translator, IUnitOfWork unitOfWork, ICurrentUser user, TimeProvider clock)
+    INewsRepository news, INewsTranslator translator, INewsUnitOfWork unitOfWork, ICurrentUser user, TimeProvider clock)
 {
     public const int DefaultLimit = 20;
     public const int MaxLimit = 50;

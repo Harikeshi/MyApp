@@ -28,6 +28,7 @@ export default function TodoDialog({ todo, project, me, onSave, onClose }: Props
   const [due, setDue] = useState(toLocalInput(todo.dueAt));
   const [priority, setPriority] = useState<Priority>(todo.priority);
   const [assignee, setAssignee] = useState(todo.assigneeId ?? "");
+  const [branch, setBranch] = useState(todo.branchId === null ? "" : String(todo.branchId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +42,7 @@ export default function TodoDialog({ todo, project, me, onSave, onClose }: Props
     setBusy(true);
     setError(null);
     try {
-      await onSave({ title: title.trim(), dueAt: fromLocalInput(due), priority, assigneeId: assignee || null });
+      await onSave({ title: title.trim(), dueAt: fromLocalInput(due), priority, assigneeId: assignee || null, branchId: branch ? Number(branch) : null });
       onClose();
     } catch (err) {
       setError(errorMessage(err));
@@ -80,6 +81,19 @@ export default function TodoDialog({ todo, project, me, onSave, onClose }: Props
             ))}
           </select>
         </label>
+        {project && project.branches.length > 0 && (
+          <label className="field">
+            Раздел
+            <select value={branch} onChange={(e) => setBranch(e.target.value)}>
+              <option value="">Без раздела</option>
+              {project.branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="field">
           Срок
           <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />

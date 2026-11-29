@@ -16,8 +16,8 @@ import {
 import ChatActionsMenu, { type MenuItem } from "../chats/ChatActionsMenu";
 import ConfirmDialog from "../chats/ConfirmDialog";
 import { legacyHtmlToMarkdown } from "./legacy";
-import NoteEditor from "./NoteEditor";
-import NoteMarkdown from "./NoteMarkdown";
+import NoteEditor, { type NoteEditorHandle } from "./NoteEditor";
+import NoteMarkdown, { firstVisibleLine, scrollToLine } from "./NoteMarkdown";
 import { resetNoteImages } from "./noteImages";
 import { sanitizeHtml } from "./sanitize";
 import "./notes.css";
@@ -43,9 +43,19 @@ const isMobile = () => window.matchMedia(MOBILE_QUERY).matches;
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const formatDate = (iso: string) => dateFormat.format(new Date(iso));
 
+/** Меняет `[ ]` на `[x]` (и обратно) в строке line (с 1) списка задач; остальной текст не трогает. */
+function toggleCheckbox(content: string, line: number, checked: boolean): string {
+  const lines = content.split("\n");
+  const index = line - 1;
+  if (index < 0 || index >= lines.length) return content;
+
+  lines[index] = lines[index].replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX](\])/, `$1${checked ? "x" : " "}$2`);
+  return lines.join("\n");
+}
+
 /**
- * Вкладка «Заметки»: слева «Добавить заметку» и список, справа заметка (Markdown) или форма. Выбранная заметка
- * показывается без правки; в базу заметка попадает только по кнопке «Сохранить». На телефоне сначала виден список.
+ * Вкладка «Заметки»: слева список, справа заметка (Markdown) или форма. В полосе сверху (она остаётся при прокрутке):
+ * «Редактировать» слева и поиск по заметке рядом. На телефоне сначала виден список.
  */
 export default function NotesTab({ active, focus }: { active: boolean; focus: NoteFocus | null }) {
   const [items, setItems] = useState<NoteListItem[]>([]);
@@ -55,10 +65,18 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
   const [mode, setMode] = useState<Mode>("none");
   const [current, setCurrent] = useState<Note | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [editSession, setEditSession] = useState(0); // новая правка = новая форма; сохранение форму не пересоздаёт
+  const [editStartLine, setEditStartLine] = useState<number | null>(null);
+  const [pendingLine, setPendingLine] = useState<number | null>(null); // к какой строке прокрутить просмотр
   const [converting, setConverting] = useState(false);
-  const [highlight, setHighlight] = useState(""); // что искали: выделяется в тексте заметки
   const [filter, setFilter] = useState<TagFilter>("all");
   const [sidebarOpen, setSidebarOpen] = useState(true); // на телефоне это и есть «показать список»
+
+  // выделение: результат общего поиска (сбрасывается кликом по заметке) и поиск по заметке (find)
+  const [resultHighlight, setResultHighlight] = useState("");
+  const [find, setFind] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [matchCount, setMatchCount] = useState(0);
 
   const [menu, setMenu] = useState<{ anchor: DOMRect; items: MenuItem[] } | null>(null);
   const [toDelete, setToDelete] = useState<{ id: number; title: string } | null>(null);
@@ -69,6 +87,8 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     dirtyRef.current = dirty;
   }, []);
   const loadSeq = useRef(0);
+  const mainRef = useRef<HTMLElement>(null);
+  const editorRef = useRef<NoteEditorHandle>(null);
 
   // выход из аккаунта размонтирует вкладку: загруженные картинки не оставляем
   useEffect(() => resetNoteImages, []);
@@ -98,6 +118,12 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     if (isMobile()) setSidebarOpen(false);
   };
 
+  const resetFind = () => {
+    setFind("");
+    setFindIndex(0);
+    setMatchCount(0);
+  };
+
   const open = useCallback(
     async (id: number, query = ""): Promise<Note | null> => {
       const seq = ++loadSeq.current;
@@ -107,7 +133,9 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
         dirtyRef.current = false;
         setCurrent(note);
         setDraft(null);
-        setHighlight(query);
+        setResultHighlight(query);
+        setFind("");
+        setFindIndex(0);
         setMode("view");
         setError(null);
         return note;
@@ -129,10 +157,19 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
 
+  // вернулись из правки в просмотр: показываем то место, где стоял курсор
+  useEffect(() => {
+    if (mode !== "view" || pendingLine === null) return;
+    const root = mainRef.current?.querySelector<HTMLElement>(".nt-md");
+    if (root) scrollToLine(root, pendingLine);
+    setPendingLine(null);
+  }, [mode, pendingLine]);
+
   const showList = () => {
     setMode("none");
     setCurrent(null);
     setDraft(null);
+    resetFind();
     setSidebarOpen(true);
   };
 
@@ -140,23 +177,34 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     loadSeq.current++;
     dirtyRef.current = false;
     setCurrent(null);
-    setHighlight("");
+    setResultHighlight("");
+    resetFind();
     setDraft({ title: "", tag: "task", text: "" });
+    setEditStartLine(null);
+    setEditSession((n) => n + 1);
     setMode("create");
     collapseOnMobile();
   };
 
-  /** Открывает форму правки. Старую заметку (HTML) сначала переводит в Markdown. */
+  /** Открывает форму правки на том же месте, которое видно в просмотре. Старую заметку (HTML) сначала переводит в Markdown. */
   const beginEdit = async (note: Note) => {
-    setHighlight("");
+    const root = mainRef.current?.querySelector<HTMLElement>(".nt-md");
+    const line = mode === "view" && root && mainRef.current ? firstVisibleLine(root, mainRef.current) : null;
+
+    setResultHighlight("");
+    resetFind();
     if (note.isMarkdown) {
       setDraft({ title: note.title, tag: note.tag, text: note.content });
+      setEditStartLine(line);
+      setEditSession((n) => n + 1);
       setMode("edit");
       return;
     }
     setConverting(true);
     try {
       setDraft({ title: note.title, tag: note.tag, text: await legacyHtmlToMarkdown(note.content) });
+      setEditStartLine(null);
+      setEditSession((n) => n + 1);
       setMode("edit");
     } catch (e) {
       setError(`Не удалось подготовить заметку к правке: ${errorMessage(e)}`);
@@ -171,13 +219,43 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     collapseOnMobile();
   };
 
+  /** Сохраняет и остаётся в форме: можно продолжать правку. Новая заметка после первого сохранения становится обычной. */
   const save = async (input: NoteInput) => {
-    const saved = current && mode === "edit" ? await updateNote(current.id, input) : await createNote(input);
+    const saved = current ? await updateNote(current.id, input) : await createNote(input);
     dirtyRef.current = false;
     setCurrent(saved);
-    setDraft(null);
-    setMode("view");
+    if (mode === "create") setMode("edit");
     void loadList();
+  };
+
+  /** Выход из формы: показываем просмотр на том месте, где был курсор. */
+  const closeEditor = () => {
+    const line = editorRef.current?.getCaretLine() ?? null;
+    dirtyRef.current = false;
+    setDraft(null);
+    if (current) {
+      setPendingLine(line);
+      setMode("view");
+    } else {
+      showList();
+    }
+  };
+
+  /** Галочка в просмотре: меняем текст и сразу сохраняем. */
+  const toggleTask = async (line: number, checked: boolean) => {
+    if (!current) return;
+    const content = toggleCheckbox(current.content, line, checked);
+    if (content === current.content) return;
+
+    const previous = current;
+    setCurrent({ ...current, content });
+    try {
+      setCurrent(await updateNote(current.id, { title: current.title, tag: current.tag, content }));
+      void loadList();
+    } catch (e) {
+      setCurrent(previous);
+      setError(errorMessage(e));
+    }
   };
 
   const remove = async (id: number) => {
@@ -193,6 +271,23 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
     }
     void loadList();
   };
+
+  // ---------- поиск внутри заметки ----------
+
+  const editing = mode === "edit" || mode === "create";
+  const canFind = editing || (mode === "view" && !!current?.isMarkdown);
+
+  const findStep = (backwards: boolean) => {
+    if (!find.trim()) return;
+    if (editing) {
+      setMatchCount(editorRef.current?.find(find, backwards) ?? 0);
+    } else if (matchCount > 0) {
+      setFindIndex((i) => (i + (backwards ? -1 : 1) + matchCount) % matchCount);
+    }
+  };
+
+  const highlight = find.trim() || resultHighlight;
+  const activeMatch = find.trim() ? findIndex : resultHighlight ? 0 : null;
 
   const shown = filter === "all" ? items : items.filter((n) => n.tag === filter);
 
@@ -261,8 +356,8 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
         {loaded && shown.length === 0 && <p className="nt-muted">Заметок пока нет</p>}
       </aside>
 
-      <section className="nt-main">
-        {/* Полоса остаётся сверху при прокрутке: «Редактировать» всегда под рукой. На телефоне слева «← Заметки» (список). */}
+      <section className="nt-main" ref={mainRef} data-mode={editing ? "editing" : mode}>
+        {/* Полоса остаётся сверху при прокрутке. Слева «Редактировать», рядом поиск по заметке. */}
         <div className="nt-bar">
           <button type="button" className="nt-link nt-back" onClick={() => guarded(showList)}>
             ← Заметки
@@ -271,6 +366,51 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
             <button type="button" className="nt-link nt-edit" disabled={converting} onClick={() => void beginEdit(current)}>
               {converting ? "Подготовка…" : "Редактировать"}
             </button>
+          )}
+          {editing && (
+            <button type="button" className="nt-link nt-edit" onClick={closeEditor}>
+              Закрыть
+            </button>
+          )}
+
+          {canFind && (
+            <div className="nt-find" role="search">
+              <input
+                type="search"
+                value={find}
+                placeholder="Найти в заметке"
+                aria-label="Найти в заметке"
+                onChange={(e) => {
+                  setFind(e.target.value);
+                  setFindIndex(0);
+                  if (editing) setMatchCount(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    findStep(e.shiftKey);
+                  } else if (e.key === "Escape") {
+                    resetFind();
+                  }
+                }}
+              />
+              {find.trim() && (
+                <>
+                  <span className="nt-find-count">
+                    {matchCount === 0 ? "нет" : editing ? `${matchCount}` : `${findIndex + 1}/${matchCount}`}
+                  </span>
+                  <button type="button" aria-label="Предыдущее" onClick={() => findStep(true)}>
+                    ▲
+                  </button>
+                  <button type="button" aria-label="Следующее" onClick={() => findStep(false)}>
+                    ▼
+                  </button>
+                  <button type="button" aria-label="Очистить поиск" onClick={resetFind}>
+                    ✕
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
 
@@ -283,24 +423,22 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
         {mode === "none" && <p className="nt-muted nt-placeholder">Выберите заметку слева или добавьте новую.</p>}
 
         {mode === "view" && current && (
-          <article className="nt-view">
+          // клик по заметке снимает выделение, оставшееся от общего поиска
+          <article className="nt-view" onClick={() => resultHighlight && setResultHighlight("")}>
             <header className="nt-view-head">
               <h2>{current.title}</h2>
               <span className={`nt-tag nt-tag-${current.tag}`}>{tagLabel(current.tag)}</span>
               <span className="nt-item-date">изменено {formatDate(current.updatedAt)}</span>
             </header>
 
-            {highlight && (
-              <p className="nt-found">
-                Найдено: <mark>{highlight}</mark>
-                <button type="button" className="nt-link" onClick={() => setHighlight("")}>
-                  убрать выделение
-                </button>
-              </p>
-            )}
-
             {current.isMarkdown ? (
-              <NoteMarkdown text={current.content} highlight={highlight} />
+              <NoteMarkdown
+                text={current.content}
+                highlight={highlight}
+                activeMatch={activeMatch}
+                onMatches={setMatchCount}
+                onToggleTask={(line, checked) => void toggleTask(line, checked)}
+              />
             ) : (
               // старая заметка с HTML: очищена по белому списку; после первой правки станет Markdown
               <div className="nt-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(current.content) }} />
@@ -308,23 +446,17 @@ export default function NotesTab({ active, focus }: { active: boolean; focus: No
           </article>
         )}
 
-        {(mode === "create" || mode === "edit") && draft && (
+        {editing && draft && (
           <NoteEditor
-            key={mode === "edit" ? `edit-${current?.id}` : "create"}
+            key={`editor-${editSession}`}
+            ref={editorRef}
             initialTitle={draft.title}
             initialTag={draft.tag}
             initialText={draft.text}
+            initialLine={editStartLine}
             onSave={save}
             onDirtyChange={onDirtyChange}
-            onCancel={() => {
-              dirtyRef.current = false;
-              if (mode === "edit" && current) {
-                setDraft(null);
-                setMode("view");
-              } else {
-                showList();
-              }
-            }}
+            onClose={closeEditor}
           />
         )}
       </section>

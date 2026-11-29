@@ -19,6 +19,12 @@ public interface ITodoRepository
     /// <summary>Задача по id (с отслеживанием), только если она видна пользователю.</summary>
     Task<TodoEntry?> FindAsync(int id, string userId, CancellationToken ct);
 
+    /// <summary>Все видимые задачи (не больше take) по проектам и разделам: для дерева.</summary>
+    Task<IReadOnlyList<TodoEntry>> ListAllAsync(string userId, bool includeDone, int take, CancellationToken ct);
+
+    /// <summary>Видимые задачи со сроком в диапазоне [fromUtc, toUtc): для календаря.</summary>
+    Task<IReadOnlyList<TodoEntry>> ListRangeAsync(string userId, DateTime fromUtc, DateTime toUtc, int take, CancellationToken ct);
+
     void Add(TodoItem todo);
 
     void Remove(TodoItem todo);

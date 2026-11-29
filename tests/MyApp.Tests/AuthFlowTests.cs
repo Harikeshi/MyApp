@@ -37,10 +37,10 @@ public class AuthFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
             new { email, resetCode = code, newPassword });
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
 
-        var oldLogin = await client.PostAsJsonAsync("/login", new { email, password = ApiFactory.DefaultPassword });
+        var oldLogin = await client.PostAsJsonAsync("/auth/login", new { email, password = ApiFactory.DefaultPassword });
         Assert.Equal(HttpStatusCode.Unauthorized, oldLogin.StatusCode);
 
-        var newLogin = await client.PostAsJsonAsync("/login", new { email, password = newPassword });
+        var newLogin = await client.PostAsJsonAsync("/auth/login", new { email, password = newPassword });
         Assert.Equal(HttpStatusCode.OK, newLogin.StatusCode);
 
         var reuse = await client.PostAsJsonAsync("/resetPassword",
@@ -65,22 +65,29 @@ public class AuthFlowTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var email = await factory.CreateConfirmedUserAsync();
         var tokens = await factory.LoginAsync(email);
 
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
-
-        var logout = await client.PostAsync("/logout", null);
+        var logout = await factory.CreateClient()
+            .PostAsJsonAsync("/auth/logout", new { refreshToken = tokens.RefreshToken });
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
 
         var refresh = await factory.CreateClient()
-            .PostAsJsonAsync("/refresh", new { refreshToken = tokens.RefreshToken });
+            .PostAsJsonAsync("/auth/refresh", new { refreshToken = tokens.RefreshToken });
         Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
     }
 
     [Fact]
-    public async Task Logout_without_token_returns_401()
+    public async Task Logout_works_with_an_access_token_alone_and_is_idempotent()
     {
-        var response = await factory.CreateClient().PostAsync("/logout", null);
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var tokens = await factory.LoginAsync(await factory.CreateConfirmedUserAsync());
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+
+        // сессию находим по claim sid из токена доступа
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/auth/logout", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/auth/logout", null)).StatusCode);
+
+        var refresh = await factory.CreateClient()
+            .PostAsJsonAsync("/auth/refresh", new { refreshToken = tokens.RefreshToken });
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
     }
 
     [Fact]

@@ -1,18 +1,24 @@
 using Yarp.ReverseProxy.Configuration;
 using MyApp.Web.Services;
+using MyApp.Web.Internal;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace MyApp.Web.Extensions;
 
 /// <summary>
-/// Чаты работают в отдельном сервисе (AiChat.Api). Браузер ходит на тот же адрес, что и за страницей,
-/// а /api/** пересылается сервису: CORS и правки Nginx не нужны. Адрес сервиса: AiChat__BaseUrl.
+/// Чаты (AiChat.Api) и новости (MyApp.News.Api) работают отдельными сервисами. Браузер ходит на тот же адрес, что и за
+/// страницей, а запросы пересылаются сервису: CORS и правки Nginx не нужны.
+///  * /api/** идёт в AiChat (адрес AiChat__BaseUrl);
+///  * /news/** идёт в сервис новостей (адрес Services__News__BaseUrl).
+/// Пересылаются только эти адреса и только после входа; токен пользователя уходит дальше как есть, и каждый сервис
+/// проверяет его САМ (подпись, издатель, адресат), доверия «на слово» к шлюзу нет.
 /// </summary>
 public static class AiChatProxyExtensions
 {
-    public static IServiceCollection AddAiChatProxy(this IServiceCollection services, IConfiguration cfg)
+    public static IServiceCollection AddServiceProxy(this IServiceCollection services, IConfiguration cfg)
     {
         var address = cfg["AiChat:BaseUrl"] ?? "http://localhost:5058";
+        var newsAddress = cfg["Services:News:BaseUrl"] ?? NewsServiceOptions.DefaultBaseUrl;
 
         services.AddReverseProxy().LoadFromMemory(
             routes:
@@ -23,6 +29,14 @@ public static class AiChatProxyExtensions
                     ClusterId = "aichat",
                     AuthorizationPolicy = "default",          // без входа дальше не пускаем
                     Match = new RouteMatch { Path = "/api/{**catch-all}" }
+                },
+                new RouteConfig
+                {
+                    RouteId = "news",
+                    ClusterId = "news",
+                    AuthorizationPolicy = "default",
+                    RateLimiterPolicy = "api",                // лимит на пользователя; свои, более строгие лимиты есть и в самом сервисе
+                    Match = new RouteMatch { Path = "/news/{**catch-all}" }
                 }
             ],
             clusters:
@@ -37,6 +51,16 @@ public static class AiChatProxyExtensions
                     // Ответ модели приходит одним куском и может идти минуты:
                     // по умолчанию прокси оборвал бы запрос после 100 секунд ожидания.
                     HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(10) }
+                },
+                new ClusterConfig
+                {
+                    ClusterId = "news",
+                    Destinations = new Dictionary<string, DestinationConfig>
+                    {
+                        ["main"] = new() { Address = newsAddress }
+                    },
+                    // перевод статьи идёт через модель и может занять около минуты
+                    HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(2) }
                 }
             ]);
 

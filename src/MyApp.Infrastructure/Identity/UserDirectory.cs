@@ -4,7 +4,7 @@ using MyApp.Infrastructure.Persistence;
 
 namespace MyApp.Infrastructure.Identity;
 
-public class UserDirectory(AppDbContext db) : IUserDirectory
+public class UserDirectory(AccountsDbContext db) : IUserDirectory
 {
     private const string NoName = "Пользователь";
 

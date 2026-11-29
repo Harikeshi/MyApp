@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import * as accountApi from "../../api/account";
 import type { Profile, ResetParams } from "../../api/account";
 import { ApiError } from "../../api/http";
-import { clearToken, getToken, onUnauthorized, setTokens } from "../../api/session";
+import { clearToken, onUnauthorized, refreshSession, setToken } from "../../api/session";
 import { initialResetParams } from "./resetLink";
 
 export interface Notice {
@@ -35,8 +35,8 @@ const NO_PROFILE: Profile = { name: "", email: "", id: "" };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [resetParams, setResetParams] = useState<ResetParams | null>(initialResetParams);
-  // по ссылке сброса пароля автоматический вход не нужен
-  const [status, setStatus] = useState<Status>(() => (initialResetParams || !getToken() ? "anon" : "loading"));
+  // по ссылке сброса пароля автоматический вход не нужен; иначе сначала выясняем, жива ли сессия (cookie)
+  const [status, setStatus] = useState<Status>(() => (initialResetParams ? "anon" : "loading"));
   const [user, setUser] = useState<Profile | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -52,32 +52,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     onUnauthorized(() => endSession({ text: "Сессия истекла, войдите снова", ok: false }));
   }, [endSession]);
 
-  // при загрузке страницы: токен есть — спрашиваем профиль (заодно проверяем, что токен ещё действует)
+  // При загрузке страницы токена доступа в памяти нет (он там не хранится). Если у браузера есть cookie сессии,
+  // сервер выдаст новый токен: человек остаётся «вошедшим» без ввода пароля.
   useEffect(() => {
-    if (initialResetParams || !getToken()) return;
+    if (initialResetParams) return;
 
     let cancelled = false;
-    accountApi
-      .fetchProfile()
-      .then((profile) => {
+    (async () => {
+      const refreshed = await refreshSession();
+      if (cancelled) return;
+      if (refreshed !== "ok") {
+        // denied: сессии нет, нужен вход; offline: связи нет, показываем страницу входа
+        if (refreshed === "offline") setNotice({ text: "Нет связи с сервером", ok: false });
+        setStatus("anon");
+        return;
+      }
+
+      try {
+        const profile = await accountApi.fetchProfile();
         if (cancelled) return;
         setUser(profile);
         setStatus("authed");
-      })
-      .catch((e: unknown) => {
+      } catch (e: unknown) {
         if (cancelled) return;
         if (e instanceof ApiError && e.status === 401) return; // сессию уже закрыл onUnauthorized
-        setUser(NO_PROFILE); // профиль не загрузился, но токен не отвергнут: приложение всё равно открываем
+        setUser(NO_PROFILE); // профиль не загрузился, но сессия жива: приложение всё равно открываем
         setStatus("authed");
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
   }, []);
 
   const login = useCallback<AuthState["login"]>(async (email, password, captchaToken) => {
-    const tokens = await accountApi.login(email, password, captchaToken);
-    setTokens(tokens.accessToken, tokens.refreshToken);
+    setToken(await accountApi.login(email, password, captchaToken));
 
     let profile = NO_PROFILE;
     try {

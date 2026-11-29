@@ -82,4 +82,28 @@ public class ProjectAndNoteTests
         Assert.Equal("Заголовок жирный и ссылка пункт номер", note.PlainText);
         Assert.True(note.IsMarkdown);
     }
+
+    [Fact]
+    public void Project_branches_are_added_in_order_renamed_and_removed()
+    {
+        var project = new Project("owner", "План", Now);
+
+        project.AddBranch("  Дизайн ");
+        project.AddBranch("Код");
+
+        Assert.Equal(new[] { "Дизайн", "Код" }, project.Branches.OrderBy(b => b.SortOrder).Select(b => b.Name));
+        Assert.True(project.Branches.Max(b => b.SortOrder) > project.Branches.Min(b => b.SortOrder));
+        Assert.False(project.RenameBranch(999, "x"));          // такого раздела нет
+        Assert.False(project.RemoveBranch(999));
+    }
+
+    [Fact]
+    public void Project_branch_name_is_required_and_count_is_limited()
+    {
+        var project = new Project("owner", "План", Now);
+
+        Assert.Throws<ArgumentException>(() => project.AddBranch("  "));
+        for (var i = 0; i < Project.MaxBranches; i++) project.AddBranch($"Раздел {i}");
+        Assert.Throws<InvalidOperationException>(() => project.AddBranch("лишний"));
+    }
 }

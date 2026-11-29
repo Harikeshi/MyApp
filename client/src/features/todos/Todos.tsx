@@ -37,6 +37,7 @@ export default function Todos({ focus }: { focus: TodoFocus | null }) {
   const [priority, setPriority] = useState<Priority>("normal");
   const [assignee, setAssignee] = useState("");
   const [formProject, setFormProject] = useState(""); // проект для новой задачи, когда слева выбрано «Все задачи»
+  const [formBranch, setFormBranch] = useState(""); // раздел проекта для новой задачи
   const [formError, setFormError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -87,6 +88,12 @@ export default function Todos({ focus }: { focus: TodoFocus | null }) {
   const newTaskProjectId = selected ?? (formProject ? Number(formProject) : null);
   const newTaskProject = projectOf(newTaskProjectId);
   const assignees = assigneeOptions(me, newTaskProject);
+  const branches = newTaskProject?.branches ?? [];
+
+  // раздел должен принадлежать выбранному проекту
+  useEffect(() => {
+    if (formBranch && !branches.some((b) => String(b.id) === formBranch)) setFormBranch("");
+  }, [formBranch, branches]);
 
   // исполнитель должен быть участником выбранного проекта
   useEffect(() => {
@@ -107,6 +114,7 @@ export default function Todos({ focus }: { focus: TodoFocus | null }) {
         dueAt: fromLocalInput(due), // не выбрано — сервер поставит текущее время
         assigneeId: assignee || null,
         projectId: newTaskProjectId,
+        branchId: formBranch ? Number(formBranch) : null,
       });
       setTitle("");
       setDue("");
@@ -220,6 +228,16 @@ export default function Todos({ focus }: { focus: TodoFocus | null }) {
                 {pr.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {branches.length > 0 && (
+              <select value={formBranch} title="Раздел" onChange={(e) => setFormBranch(e.target.value)}>
+                <option value="">Без раздела</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
                   </option>
                 ))}
               </select>

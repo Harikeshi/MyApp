@@ -5,8 +5,10 @@ public class Project
 {
     public const int MaxNameLength = 100;
     public const int MaxMembers = 50;
+    public const int MaxBranches = 50;
 
     private readonly List<ProjectMember> _members = [];
+    private readonly List<Branch> _branches = [];
 
     private Project() { }                       // для EF Core
 
@@ -25,10 +27,36 @@ public class Project
     /// <summary>Ответственные (без владельца).</summary>
     public IReadOnlyCollection<ProjectMember> Members => _members;
 
+    /// <summary>Разделы проекта по порядку.</summary>
+    public IReadOnlyCollection<Branch> Branches => _branches;
+
     /// <summary>Владелец или ответственный: такой пользователь видит проект и его задачи.</summary>
     public bool IsParticipant(string userId) => OwnerId == userId || _members.Any(m => m.UserId == userId);
 
     public void Rename(string name) => Name = NormalizeName(name);
+
+    public bool HasBranch(int branchId) => _branches.Any(b => b.Id == branchId);
+
+    public Branch AddBranch(string name)
+    {
+        if (_branches.Count >= MaxBranches)
+            throw new InvalidOperationException($"В проекте не может быть больше {MaxBranches} разделов");
+
+        var branch = new Branch(name, _branches.Count == 0 ? 0 : _branches.Max(b => b.SortOrder) + 1);
+        _branches.Add(branch);
+        return branch;
+    }
+
+    /// <summary>false — такого раздела в проекте нет.</summary>
+    public bool RenameBranch(int branchId, string name)
+    {
+        var branch = _branches.FirstOrDefault(b => b.Id == branchId);
+        branch?.Rename(name);
+        return branch is not null;
+    }
+
+    /// <summary>Задачи удалённого раздела остаются в проекте без раздела (так настроен внешний ключ).</summary>
+    public bool RemoveBranch(int branchId) => _branches.RemoveAll(b => b.Id == branchId) > 0;
 
     /// <summary>Заменяет список ответственных. Владелец и повторы отбрасываются.</summary>
     public void SetMembers(IEnumerable<string> userIds)

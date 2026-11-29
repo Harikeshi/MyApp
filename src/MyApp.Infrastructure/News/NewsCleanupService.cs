@@ -25,7 +25,7 @@ public sealed class NewsCleanupService(
                 try
                 {
                     using var scope = scopes.CreateScope();
-                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
 
                     var cutoff = DateTimeOffset.UtcNow.AddDays(-options.Value.RetentionDays);
                     var deleted = await db.News

@@ -1,3 +1,4 @@
+using MyApp.Application.Abstractions;
 using MyApp.Application.Accounts;
 using MyApp.Infrastructure.Identity;
 using MyApp.Web.Models;
@@ -64,10 +65,11 @@ public static class AccountEndpoints
         })
         .RequireAuthorization();
 
-        // удаление аккаунта: пароль обязателен; сначала чистим данные чатов в AiChat, потом удаляем пользователя.
+        // удаление аккаунта: пароль обязателен; сначала чистим данные чатов в AiChat и данные модулей, потом удаляем пользователя.
         // Неверный пароль отдаём как 400, а не 401: клиент на 401 завершает сессию.
         app.MapPost("/account/delete", async (
-            DeleteAccountRequest req, IAccountService accounts, IChatDataCleaner chats, CancellationToken ct) =>
+            DeleteAccountRequest req, IAccountService accounts, IChatDataCleaner chats,
+            IEnumerable<IUserDataPurger> purgers, ICurrentUser currentUser, ILoggerFactory loggers, CancellationToken ct) =>
         {
             if (!await accounts.VerifyPasswordAsync(req.Password, ct))
                 return Results.BadRequest(new { error = "Неверный пароль." });
@@ -77,6 +79,23 @@ public static class AccountEndpoints
                     detail: "Не удалось удалить данные чатов. Аккаунт не тронут, попробуйте ещё раз позже.",
                     statusCode: StatusCodes.Status503ServiceUnavailable);
 
+            // Данные модулей (задачи, заметки, комментарии) удаляет сам модуль: внешних ключей на пользователя в них нет.
+            // Если какой-то модуль не справился, аккаунт не удаляем: так данные не остаются «ничьими». Повтор безопасен.
+            foreach (var purger in purgers)
+            {
+                try
+                {
+                    await purger.PurgeAsync(currentUser.Id, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    loggers.CreateLogger("Account").LogError(e, "Не удалось удалить данные модуля {Module}", purger.Module);
+                    return Results.Problem(
+                        detail: "Не удалось удалить данные. Аккаунт не тронут, попробуйте ещё раз позже.",
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            }
+
             return await accounts.DeleteAsync(ct)
                 ? Results.NoContent()
                 : Results.Problem(detail: "Не удалось удалить аккаунт.", statusCode: StatusCodes.Status500InternalServerError);
@@ -84,13 +103,7 @@ public static class AccountEndpoints
         .RequireAuthorization()
         .RequireRateLimiting("auth");
 
-        // выход: отзывает refresh-токены
-        app.MapPost("/logout", async (IAccountService accounts, CancellationToken ct) =>
-        {
-            await accounts.RevokeSessionsAsync(ct);
-            return Results.NoContent();
-        })
-        .RequireAuthorization();
+        // выход: POST /auth/logout (см. AuthEndpoints)
 
         return app;
     }

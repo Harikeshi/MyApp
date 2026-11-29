@@ -1,0 +1,89 @@
+/* Вкладка «Пользователь»: дерево проектов слева, календарь справа; на телефоне переключатель. */
+
+.us { display: grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap: 0; min-height: 520px; }
+:where(.us) button { font: inherit; cursor: pointer; }
+.us-switch { display: none; }
+.us-error { grid-column: 1 / -1; margin: 8px 16px 0; padding: 8px 12px; border-radius: 6px; color: #b91c1c; background: #fee2e2; font-size: 14px; overflow-wrap: anywhere; }
+.us-muted { margin: 8px 0; color: var(--muted); font-size: 14px; }
+
+.us-col { min-width: 0; padding: 12px 16px 20px; overflow-y: auto; max-height: calc(100vh - 116px); max-height: calc(100dvh - 116px); }
+.us-col-tree { border-right: 1px solid var(--line); background: #fafbfc; }
+.us-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.us-toolbar h2 { margin: 0 auto 0 0; font-size: 1.15rem; }
+.us-toolbar select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; max-width: 100%; }
+.us-check { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); cursor: pointer; }
+
+/* ---------- дерево ---------- */
+.us-tree, .us-children, .us-tasks { list-style: none; margin: 0; padding: 0; }
+.us-children { margin-left: 14px; padding-left: 10px; border-left: 1px dashed #cbd5e1; }
+.us-node { display: flex; align-items: center; gap: 6px; min-height: 36px; border-radius: 6px; }
+.us-node:hover { background: #eef1f6; }
+.us-project { font-weight: 600; }
+.us-branch { font-weight: 500; }
+.us-loose { color: var(--muted); font-size: 13px; padding-left: 4px; }
+.us-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.us-owner { font-size: 12px; font-weight: 400; color: var(--muted); }
+.us-caret { display: inline-flex; align-items: center; gap: 4px; min-width: 40px; height: 32px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.us-caret:hover { background: #e5e7eb; }
+.us-count { font-size: 12px; font-weight: 400; }
+.us-add { padding: 4px 6px; border: 0; background: none; color: var(--accent); font-size: 13px; }
+.us-add:hover { text-decoration: underline; }
+.us-quick { margin: 4px 0; }
+.us-quick input { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 14px; background: #fff; }
+
+/* ---------- задача (дерево и календарь) ---------- */
+.us-task { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-radius: 6px; }
+.us-task:hover { background: #f0f2f6; }
+.us-task-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.us-task-title { overflow-wrap: anywhere; }
+.us-task.done .us-task-title { color: var(--muted); text-decoration: line-through; }
+.us-task.high .us-task-title { font-weight: 600; }
+.us-task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; color: var(--muted); }
+.us-due.overdue { color: var(--danger); font-weight: 600; }
+.us-who { color: var(--accent); }
+.us-proj { padding: 1px 7px; border-radius: 9px; background: #eef3ff; color: var(--accent); }
+
+/* ---------- календарь ---------- */
+.cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cal-head h3 { flex: 1; margin: 0; font-size: 1.1rem; text-align: center; }
+.cal-head .btn { min-width: 40px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.cal-wd { padding: 6px 4px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #f4f6fa; font-size: 12px; font-weight: 600; text-align: center; color: var(--muted); }
+.cal-day { min-height: 98px; padding: 4px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.cal-day:hover { background: #f8fafc; }
+.cal-day.other { background: #fafafa; color: #9aa3b2; }
+.cal-day.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-num { align-self: flex-end; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 50%; font-size: 13px; }
+.cal-day.today .cal-num { background: var(--accent); color: #fff; font-weight: 600; }
+.cal-chip { display: block; width: 100%; padding: 1px 5px; border: 0; border-left: 3px solid var(--accent); border-radius: 3px; background: #eef3ff; color: var(--text); font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-chip.high { border-left-color: var(--danger); background: #fdecea; }
+.cal-chip.low { border-left-color: #94a3b8; background: #f1f5f9; }
+.cal-chip.done { opacity: .55; text-decoration: line-through; }
+.cal-chip-time { color: var(--muted); }
+.cal-more { font-size: 11px; color: var(--muted); }
+
+.us-day { margin-top: 16px; }
+.us-day h3 { margin: 0 0 8px; font-size: 1.05rem; text-transform: capitalize; }
+
+/* ---------- узкий экран: либо дерево, либо календарь ---------- */
+@media (max-width: 900px) {
+  .us { grid-template-columns: 1fr; }
+  .us-switch { display: flex; gap: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .us-switch button { flex: 1; padding: 8px; border: 1px solid var(--line); background: #fff; color: var(--text); }
+  .us-switch button:first-child { border-radius: 6px 0 0 6px; }
+  .us-switch button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+  .us-switch button.on { background: #e0ecff; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .us[data-view="tree"] .us-col-cal, .us[data-view="calendar"] .us-col-tree { display: none; }
+  .us-col { max-height: none; padding: 12px; }
+  .us-col-tree { border-right: 0; }
+}
+
+/* телефон: в клетках календаря вместо подписей цветные точки, список дня под сеткой */
+@media (max-width: 560px) {
+  .cal-day { min-height: 54px; padding: 2px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 2px; }
+  .cal-num { flex-basis: 100%; align-self: auto; text-align: right; }
+  .cal-chip { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); font-size: 0; }
+  .cal-chip.high { background: var(--danger); }
+  .cal-chip.low { background: #94a3b8; }
+  .cal-more { font-size: 10px; }
+}

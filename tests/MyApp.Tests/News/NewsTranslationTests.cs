@@ -51,7 +51,7 @@ public class NewsTranslationTests
     }
 
     private sealed class FakeUser : ICurrentUser { public string Id => "u1"; }
-    private sealed class FakeUow : IUnitOfWork { public Task<int> SaveChangesAsync(CancellationToken ct = default) => Task.FromResult(0); }
+    private sealed class FakeUow : INewsUnitOfWork { public Task<int> SaveChangesAsync(CancellationToken ct = default) => Task.FromResult(0); }
 
     private static NewsService Create(FakeRepo repo, FakeTranslator tr) =>
         new(repo, tr, new FakeUow(), new FakeUser(), TimeProvider.System);

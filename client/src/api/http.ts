@@ -41,11 +41,19 @@ async function serverMessage(res: Response): Promise<string | null> {
  */
 async function authFetch(path: string, init: RequestInit): Promise<Response> {
   const attempt = () => {
-    const token = getToken();
-    if (!token) throw new ApiError(401, "Войдите, чтобы увидеть данные");
-    const headers = { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` };
+    const headers = { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${getToken()}` };
     return fetch(path, { ...init, headers });
   };
+
+  // Токен доступа живёт только в памяти: после перезагрузки страницы его нет, и первым делом берём новый по cookie.
+  if (!getToken()) {
+    const first = await refreshSession();
+    if (first === "offline") throw new ApiError(0, "Нет связи с сервером");
+    if (first === "denied") {
+      notifyUnauthorized();
+      throw new ApiError(401, "Войдите, чтобы увидеть данные");
+    }
+  }
 
   let res = await attempt();
   if (res.status === 401) {
@@ -91,7 +99,7 @@ export const postForm = <T>(path: string, form: FormData, signal?: AbortSignal) 
 
 /**
  * Скачивает файл и отдаёт его браузеру как загрузку. Обычная ссылка <a href> не подходит:
- * токен хранится в localStorage, а не в cookie, и в такой запрос не попал бы заголовок Authorization.
+ * токен доступа живёт в памяти страницы, а не в cookie, и в такой запрос не попал бы заголовок Authorization.
  */
 export async function downloadFile(path: string, fileName: string): Promise<void> {
   const res = await authFetch(path, {});
@@ -129,4 +137,4 @@ export const putJson = <T = void>(path: string, body: unknown) => request<T>("PU
 
 export const patchJson = <T = void>(path: string, body: unknown) => request<T>("PATCH", path, body);
 
-export const deleteJson = (path: string) => request<void>("DELETE", path);
+export const deleteJson = <T = void>(path: string) => request<T>("DELETE", path);

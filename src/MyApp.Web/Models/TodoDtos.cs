@@ -22,6 +22,9 @@ public record CreateTodoRequest
 
     /// <summary>Проект; не указан — задача без проекта.</summary>
     public int? ProjectId { get; init; }
+
+    /// <summary>Раздел проекта; не указан — без раздела.</summary>
+    public int? BranchId { get; init; }
 }
 
 public record UpdateTodoRequest
@@ -36,6 +39,9 @@ public record UpdateTodoRequest
     public Priority Priority { get; init; } = Priority.Normal;
 
     public string? AssigneeId { get; init; }
+
+    /// <summary>Раздел проекта задачи; не указан — без раздела (так задачу можно вынуть из раздела).</summary>
+    public int? BranchId { get; init; }
 }
 
 public record SetDoneRequest
@@ -50,4 +56,10 @@ public record ProjectRequest
 
     /// <summary>Id ответственных (владелец входит в проект сам).</summary>
     public List<string>? MemberIds { get; init; }
+}
+
+public record BranchRequest
+{
+    [Required, StringLength(Branch.MaxNameLength, MinimumLength = 1)]
+    public string Name { get; init; } = "";
 }

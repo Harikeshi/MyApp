@@ -11,6 +11,8 @@ export interface Todo {
   dueAt: string; // ISO 8601, UTC
   priority: Priority;
   projectId: number | null;
+  /** Раздел проекта; null: без раздела. */
+  branchId: number | null;
   ownerId: string;
   ownerName: string;
   assigneeId: string | null;
@@ -44,6 +46,8 @@ export interface TodoInput {
   /** Срок как ISO-строка; null при создании — сервер поставит текущее время. */
   dueAt: string | null;
   assigneeId: string | null;
+  /** Раздел проекта; null: без раздела. */
+  branchId: number | null;
 }
 
 /** Начало сегодняшнего дня пользователя (ISO, UTC): «просрочено» считается по местному дню, а не по UTC сервера. */
@@ -70,6 +74,7 @@ export const createTodo = (input: TodoInput & { projectId: number | null }) =>
     dueAt: input.dueAt ?? undefined,
     assigneeId: input.assigneeId ?? undefined,
     projectId: input.projectId ?? undefined,
+    branchId: input.branchId ?? undefined,
   });
 
 export const updateTodo = (id: number, input: TodoInput) =>
@@ -78,8 +83,17 @@ export const updateTodo = (id: number, input: TodoInput) =>
     priority: input.priority,
     dueAt: input.dueAt,
     assigneeId: input.assigneeId,
+    branchId: input.branchId,
   });
 
 export const setTodoDone = (id: number, isDone: boolean) => patchJson<Todo>(`/todos/${id}/done`, { isDone });
 
 export const removeTodo = (id: number) => deleteJson(`/todos/${id}`);
+
+/** Все видимые задачи для дерева (по умолчанию только невыполненные). truncated: задач больше предела. */
+export const fetchTree = (includeDone: boolean, signal?: AbortSignal) =>
+  getJson<{ items: Todo[]; truncated: boolean }>(`/todos/tree?includeDone=${includeDone}`, signal);
+
+/** Задачи со сроком в диапазоне [from, to) для календаря (границы: Date). */
+export const fetchCalendar = (from: Date, to: Date, signal?: AbortSignal) =>
+  getJson<Todo[]>(`/todos/calendar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`, signal);

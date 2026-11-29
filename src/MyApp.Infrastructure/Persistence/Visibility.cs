@@ -8,7 +8,7 @@ namespace MyApp.Infrastructure.Persistence;
 /// </summary>
 internal static class Visibility
 {
-    public static IQueryable<TodoItem> VisibleTo(this IQueryable<TodoItem> todos, AppDbContext db, string userId) =>
+    public static IQueryable<TodoItem> VisibleTo(this IQueryable<TodoItem> todos, TasksDbContext db, string userId) =>
         todos.Where(t =>
             t.UserId == userId
             || t.AssigneeId == userId

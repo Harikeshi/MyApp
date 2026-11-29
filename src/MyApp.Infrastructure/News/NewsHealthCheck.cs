@@ -9,7 +9,7 @@ namespace MyApp.Infrastructure.News;
 /// Сообщает, если ни один источник не обновлялся дольше HealthMaxAgeMinutes.
 /// Не входит в /health/ready: сбой новостей не должен делать приложение «неготовым». Адрес: /health/news.
 /// </summary>
-public sealed class NewsHealthCheck(AppDbContext db, IOptions<NewsOptions> options) : IHealthCheck
+public sealed class NewsHealthCheck(NewsDbContext db, IOptions<NewsOptions> options) : IHealthCheck
 {
     private static readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
 

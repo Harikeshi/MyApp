@@ -6,7 +6,11 @@ using Npgsql;
 
 namespace MyApp.Infrastructure.Persistence;
 
-public class NewsRepository(AppDbContext db) : INewsRepository
+/// <summary>
+/// Имена авторов комментариев берутся из справочника пользователей (IUserNames), а не соединением с таблицей аккаунтов:
+/// таблицы аккаунтов принадлежат другому модулю (схема accounts), из модуля новостей к ним доступа нет.
+/// </summary>
+public class NewsRepository(NewsDbContext db, IUserNames users) : INewsRepository
 {
     private const string UnknownUserName = "Пользователь";
 
@@ -94,32 +98,30 @@ public class NewsRepository(AppDbContext db) : INewsRepository
 
     public async Task<IReadOnlyList<CommentResponse>> ListCommentsAsync(long newsId, string currentUserId, CancellationToken ct)
     {
-        // Имя берём из профиля: смена имени в «Настройках» сразу видна в старых комментариях.
-        var rows = await (
-                from c in db.NewsComments.AsNoTracking()
-                where c.NewsItemId == newsId && !c.IsHidden
-                join u in db.Users on c.UserId equals u.Id
-                orderby c.CreatedAt, c.Id
-                select new { c.Id, u.DisplayName, c.Text, c.CreatedAt, c.UserId })
+        var rows = await db.NewsComments.AsNoTracking()
+            .Where(c => c.NewsItemId == newsId && !c.IsHidden)
+            .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id)
+            .Select(c => new { c.Id, c.Text, c.CreatedAt, c.UserId })
             .Take(500)
             .ToListAsync(ct);
 
+        // Имя берём из профиля: смена имени в «Настройках» сразу видна в старых комментариях.
+        var names = await users.GetNamesAsync(rows.Select(r => r.UserId).Distinct().ToList(), ct);
+
         return rows.Select(r => new CommentResponse(
-            r.Id, NameOrDefault(r.DisplayName), r.Text, r.CreatedAt, r.UserId == currentUserId)).ToList();
+            r.Id, NameOf(names, r.UserId), r.Text, r.CreatedAt, r.UserId == currentUserId)).ToList();
     }
 
     public async Task<CommentResponse?> GetCommentAsync(long commentId, string currentUserId, CancellationToken ct)
     {
-        var row = await (
-                from c in db.NewsComments.AsNoTracking()
-                where c.Id == commentId
-                join u in db.Users on c.UserId equals u.Id
-                select new { c.Id, u.DisplayName, c.Text, c.CreatedAt, c.UserId })
+        var row = await db.NewsComments.AsNoTracking()
+            .Where(c => c.Id == commentId)
+            .Select(c => new { c.Id, c.Text, c.CreatedAt, c.UserId })
             .FirstOrDefaultAsync(ct);
+        if (row is null) return null;
 
-        return row is null
-            ? null
-            : new CommentResponse(row.Id, NameOrDefault(row.DisplayName), row.Text, row.CreatedAt, row.UserId == currentUserId);
+        var names = await users.GetNamesAsync([row.UserId], ct);
+        return new CommentResponse(row.Id, NameOf(names, row.UserId), row.Text, row.CreatedAt, row.UserId == currentUserId);
     }
 
     public void AddComment(NewsComment comment) => db.NewsComments.Add(comment);
@@ -163,6 +165,6 @@ public class NewsRepository(AppDbContext db) : INewsRepository
         return ReportOutcome.Reported;
     }
 
-    private static string NameOrDefault(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? UnknownUserName : name;
+    private static string NameOf(IReadOnlyDictionary<string, string> names, string userId) =>
+        names.TryGetValue(userId, out var name) && !string.IsNullOrWhiteSpace(name) ? name : UnknownUserName;
 }

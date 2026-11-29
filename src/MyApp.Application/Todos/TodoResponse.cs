@@ -11,6 +11,7 @@ public record TodoResponse(
     DateTime DueAt,
     Priority Priority,
     int? ProjectId,
+    int? BranchId,
     string OwnerId,
     string OwnerName,
     string? AssigneeId,

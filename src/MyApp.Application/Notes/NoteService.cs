@@ -9,7 +9,7 @@ namespace MyApp.Application.Notes;
 public class NoteService(
     INoteRepository notes,
     INoteImageRepository images,
-    IUnitOfWork unitOfWork,
+    ITasksUnitOfWork unitOfWork,
     ICurrentUser user,
     TimeProvider clock)
 {

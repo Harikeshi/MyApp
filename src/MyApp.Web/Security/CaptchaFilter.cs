@@ -8,7 +8,8 @@ public class CaptchaFilter(ICaptchaVerifier captcha, ILogger<CaptchaFilter> log)
     // Адреса, где captcha обязательна (встроенные эндпоинты Identity и наши /account/...).
     private static readonly string[] Protected =
     [
-        "/login", "/forgotPassword", "/resendConfirmationEmail",
+        "/login",                      // совпадает и с /auth/login (проверка идёт по окончанию адреса)
+        "/forgotPassword", "/resendConfirmationEmail",
         "/register", "/account/register", "/account/forgot"
     ];
 

@@ -55,7 +55,7 @@ public sealed class NewsEnrichmentService(
         List<(long Id, string Url)> batch;
         using (var scope = scopes.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
             var since = DateTimeOffset.UtcNow.AddDays(-o.EnrichWindowDays);
             var rows = await db.News.AsNoTracking()
                 .Where(n => n.EnrichedAt == null && n.PublishedAt >= since)
@@ -77,7 +77,7 @@ public sealed class NewsEnrichmentService(
 
         using (var scope = scopes.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<NewsDbContext>();
             var ids = results.Keys.ToList();
             var items = await db.News.Where(n => ids.Contains(n.Id)).ToListAsync(ct);
             var now = DateTimeOffset.UtcNow;

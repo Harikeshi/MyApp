@@ -8,4 +8,7 @@ public record ProjectResponse(
     string OwnerId,
     string OwnerName,
     bool IsOwner,
-    IReadOnlyList<UserInfo> Members);
+    IReadOnlyList<UserInfo> Members,
+    IReadOnlyList<BranchResponse> Branches);
+
+public record BranchResponse(int Id, string Name);

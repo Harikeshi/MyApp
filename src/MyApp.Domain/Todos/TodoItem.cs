@@ -8,7 +8,7 @@ public class TodoItem
 
     public TodoItem(
         string userId, string title, DateTime dueAtUtc, Priority priority, DateTime createdAtUtc,
-        string? assigneeId = null, int? projectId = null)
+        string? assigneeId = null, int? projectId = null, int? branchId = null)
     {
         UserId = userId;
         Title = NormalizeTitle(title);
@@ -17,6 +17,7 @@ public class TodoItem
         CreatedAt = createdAtUtc;
         AssigneeId = NormalizeId(assigneeId);
         ProjectId = projectId;
+        BranchId = branchId;
     }
 
     public int Id { get; private set; }
@@ -37,12 +38,16 @@ public class TodoItem
     /// <summary>Проект; null — задача без проекта. Проект после создания не меняется.</summary>
     public int? ProjectId { get; private set; }
 
-    public void Update(string title, DateTime dueAtUtc, Priority priority, string? assigneeId)
+    /// <summary>Раздел проекта; null — без раздела. Раздел принадлежит проекту задачи (проверяет сервис).</summary>
+    public int? BranchId { get; private set; }
+
+    public void Update(string title, DateTime dueAtUtc, Priority priority, string? assigneeId, int? branchId = null)
     {
         Title = NormalizeTitle(title);
         DueAt = AsUtc(dueAtUtc);
         Priority = priority;
         AssigneeId = NormalizeId(assigneeId);
+        BranchId = branchId;
     }
 
     public void SetDone(bool isDone) => IsDone = isDone;

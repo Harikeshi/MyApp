@@ -7,7 +7,7 @@ namespace MyApp.Application.Todos;
 public class ProjectService(
     IProjectRepository projects,
     IUserDirectory users,
-    IUnitOfWork unitOfWork,
+    ITasksUnitOfWork unitOfWork,
     ICurrentUser user,
     TimeProvider clock)
 {
@@ -70,6 +70,52 @@ public class ProjectService(
         return Outcome<bool>.Ok(true);
     }
 
+    // ---------- разделы (branches) проекта ----------
+    // Разделы создаёт и меняет владелец проекта; задачи в разделы кладёт любой участник (см. TodoService).
+
+    public async Task<Outcome<ProjectResponse>> AddBranchAsync(int projectId, string name, CancellationToken ct)
+    {
+        var (project, failure) = await OwnedProjectAsync(projectId, ct);
+        if (project is null) return failure!.Value;
+
+        if (project.Branches.Count >= Project.MaxBranches)
+            return Outcome<ProjectResponse>.Invalid($"В проекте не может быть больше {Project.MaxBranches} разделов.");
+
+        project.AddBranch(name);
+        await unitOfWork.SaveChangesAsync(ct);
+        return Outcome<ProjectResponse>.Ok(await ToResponseAsync(project, ct));
+    }
+
+    public async Task<Outcome<ProjectResponse>> RenameBranchAsync(int projectId, int branchId, string name, CancellationToken ct)
+    {
+        var (project, failure) = await OwnedProjectAsync(projectId, ct);
+        if (project is null) return failure!.Value;
+        if (!project.RenameBranch(branchId, name)) return Outcome<ProjectResponse>.NotFound();
+
+        await unitOfWork.SaveChangesAsync(ct);
+        return Outcome<ProjectResponse>.Ok(await ToResponseAsync(project, ct));
+    }
+
+    /// <summary>Задачи удаляемого раздела остаются в проекте, без раздела.</summary>
+    public async Task<Outcome<ProjectResponse>> DeleteBranchAsync(int projectId, int branchId, CancellationToken ct)
+    {
+        var (project, failure) = await OwnedProjectAsync(projectId, ct);
+        if (project is null) return failure!.Value;
+        if (!project.RemoveBranch(branchId)) return Outcome<ProjectResponse>.NotFound();
+
+        await unitOfWork.SaveChangesAsync(ct);
+        return Outcome<ProjectResponse>.Ok(await ToResponseAsync(project, ct));
+    }
+
+    private async Task<(Project? Project, Outcome<ProjectResponse>? Failure)> OwnedProjectAsync(int projectId, CancellationToken ct)
+    {
+        var project = await projects.FindVisibleAsync(projectId, user.Id, ct);
+        if (project is null) return (null, Outcome<ProjectResponse>.NotFound());
+        if (project.OwnerId != user.Id)
+            return (null, Outcome<ProjectResponse>.Forbidden("Менять разделы может только владелец проекта."));
+        return (project, null);
+    }
+
     /// <summary>Поиск пользователей для списка ответственных (себя в результатах нет).</summary>
     public async Task<IReadOnlyList<UserInfo>> SearchUsersAsync(string? query, CancellationToken ct)
     {
@@ -114,5 +160,9 @@ public class ProjectService(
         p.Members
             .Select(m => new UserInfo(m.UserId, names.GetValueOrDefault(m.UserId, UnknownUser)))
             .OrderBy(m => m.Name)
+            .ToList(),
+        p.Branches
+            .OrderBy(b => b.SortOrder).ThenBy(b => b.Id)
+            .Select(b => new BranchResponse(b.Id, b.Name))
             .ToList());
 }

@@ -156,7 +156,7 @@
 }
 
 /* ---------- всплывающие окна (рисуются в document.body, поэтому стили не привязаны к .ch) ---------- */
-.pop-backdrop { position: fixed; inset: 0; z-index: 100; }
+.pop-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 100; }
 .pop-menu {
   position: fixed; z-index: 101; padding: 4px; background: #fff; border: 1px solid #e3e6eb; border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
@@ -170,7 +170,7 @@
 .pop-danger:hover { background: #fdeaea; }
 
 .dlg-backdrop {
-  position: fixed; inset: 0; z-index: 110; display: flex; align-items: center; justify-content: center;
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 110; display: flex; align-items: center; justify-content: center;
   padding: 16px; background: rgba(0, 0, 0, .4);
 }
 .dlg { width: 100%; max-width: 380px; padding: 20px; background: #fff; border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, .3); }

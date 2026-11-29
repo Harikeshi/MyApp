@@ -1,21 +1,37 @@
-// Сессия живёт долго: токен доступа короткий (его срок задаёт сервер), а refresh-токен хранится дольше и обновляет его
-// без участия пользователя (см. refreshSession и http.ts). Оба токена лежат в localStorage: так вход
-// сохраняется после закрытия вкладки и браузера. Выход (logout) и «Сессия истекла» стирают оба.
-const ACCESS_KEY = "token";
-const REFRESH_KEY = "refreshToken";
+// Сессия браузера.
+//
+// Токен доступа (JWT, живёт 15 минут) хранится ТОЛЬКО в памяти страницы: ни в localStorage, ни в sessionStorage.
+// Поэтому скрипт, внедрённый на страницу (XSS), не может унести его «на потом». Долгую сессию держит refresh-токен:
+// он лежит в HttpOnly cookie, которую сервер ставит сам, а страница не видит вообще. Когда токен доступа истекает
+// (или страница открыта заново), клиент просит сервер обновить его: POST /auth/refresh, cookie уходит автоматически.
+//
+// Для запросов с cookie сервер требует заголовок X-Requested-With: чужой сайт не может добавить его к запросу,
+// так что подставить нашу cookie со стороны не выйдет (защита от CSRF).
 
-export const getToken = () => localStorage.getItem(ACCESS_KEY);
-const getRefreshToken = () => localStorage.getItem(REFRESH_KEY);
+let accessToken: string | null = null;
 
-export const setTokens = (accessToken: string, refreshToken?: string) => {
-  localStorage.setItem(ACCESS_KEY, accessToken);
-  if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+export const getToken = () => accessToken;
+
+export const setToken = (token: string) => {
+  accessToken = token;
 };
 
 export const clearToken = () => {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  accessToken = null;
 };
+
+// Раньше токены лежали в localStorage. Остатки удаляем, чтобы старые долгоживущие токены не оставались в браузере.
+// Обращение к localStorage оборачиваем в try: в Safari при включённом «Блокировать все cookie» (и в части встроенных
+// браузеров) оно бросает SecurityError. Без try это исключение на запуске модуля роняло бы приложение целиком.
+try {
+  localStorage.removeItem("token");
+  localStorage.removeItem("refreshToken");
+} catch {
+  /* хранилище недоступно: значит, и старых токенов в нём нет */
+}
+
+/** Заголовок, без которого сервер не принимает запросы, идущие с cookie (см. выше). */
+export const CSRF_HEADER = { "X-Requested-With": "cupboard-web" } as const;
 
 // Что делать, когда сервер ответил 401 на запрос с токеном (задаёт AuthProvider).
 let unauthorizedHandler: () => void = () => {};
@@ -24,12 +40,12 @@ export const onUnauthorized = (handler: () => void) => {
 };
 export const notifyUnauthorized = () => unauthorizedHandler();
 
-/** ok — токены обновлены; denied — сервер отверг refresh-токен (нужен новый вход); offline — нет связи, сессия цела. */
+/** ok: токен доступа обновлён; denied: сессии нет или она закрыта (нужен вход); offline: нет связи, сессия цела. */
 export type RefreshResult = "ok" | "denied" | "offline";
 
 let refreshing: Promise<RefreshResult> | null = null;
 
-/** Обновляет токен доступа. Одновременные вызовы делят один запрос. */
+/** Обновляет токен доступа по cookie. Одновременные вызовы делят один запрос. */
 export function refreshSession(): Promise<RefreshResult> {
   refreshing ??= doRefresh().finally(() => {
     refreshing = null;
@@ -38,27 +54,20 @@ export function refreshSession(): Promise<RefreshResult> {
 }
 
 async function doRefresh(): Promise<RefreshResult> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return "denied";
-
   let res: Response;
   try {
-    res = await fetch("/refresh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-    });
+    res = await fetch("/auth/refresh", { method: "POST", headers: CSRF_HEADER, credentials: "same-origin" });
   } catch {
     return "offline";
   }
 
   if (res.status === 401 || res.status === 403) return "denied";
-  if (!res.ok) return "offline";             // 429, 5xx: сессию не трогаем, попробуем позже
+  if (!res.ok) return "offline"; // 429, 5xx: сессию не трогаем, попробуем позже
 
   try {
-    const data = (await res.json()) as { accessToken?: string; refreshToken?: string };
+    const data = (await res.json()) as { accessToken?: string };
     if (!data.accessToken) return "denied";
-    setTokens(data.accessToken, data.refreshToken);
+    setToken(data.accessToken);
     return "ok";
   } catch {
     return "offline";
