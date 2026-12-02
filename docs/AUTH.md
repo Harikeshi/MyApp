@@ -92,29 +92,32 @@
 * Файл ключа должен быть `chmod 600` и принадлежать пользователю, под которым работает MyApp. Иначе в журнал при
   старте пишется предупреждение.
 
-## 7. Как AiChat проверяет токены
+## 7. Как сервисы (чаты, задачи, новости) проверяют токены
 
-AiChat не знает приватного ключа. Он читает `Auth:MetadataAddress` (MyApp), оттуда берёт `jwks_uri`, скачивает
-публичные ключи и проверяет у каждого токена: подпись (строго ES256), `iss`, `aud = cupboard-chat`, срок.
-Без `Auth:MetadataAddress` AiChat не запускается. Ключи кэшируются (обновление раз в час и при неизвестном `kid`).
-Если MyApp недоступен, уже загруженные ключи продолжают работать.
+Ни один сервис не знает приватного ключа аккаунтов. Каждый читает `Trust:Accounts:MetadataAddress` (MyApp), оттуда берёт `jwks_uri`,
+скачивает публичные ключи и проверяет у каждого токена: подпись (строго ES256), `iss = cupboard-accounts`, свой `aud`
+(`cupboard-chat`, `cupboard-tasks`, `cupboard-news`), срок и наличие `sid` (токен пользователя, а не служебный).
+Код один на всех: `ServiceHostExtensions.AddServiceIdentity`. Без адреса ключей сервис не запускается.
+Ключи кэшируются (обновление раз в час и при неизвестном `kid`). Если MyApp недоступен, уже загруженные ключи продолжают работать.
 
-Общий ключ Data Protection AiChat больше не нужен: `DataProtection__KeysPath` в его окружении можно удалить, а доступ
-пользователя AiChat к каталогу ключей MyApp (`/var/lib/myapp`) закрыть.
+**Важно:** MyApp принимает запросы за ключами по `http://127.0.0.1:<порт>` даже при `AllowedHosts=sshch.online`
+(адреса сервера добавляются к списку автоматически). Раньше такой запрос получал 400, сервисы не могли загрузить ключи
+и отвечали 401 на всё, а клиент показывал «Сессия истекла, войдите снова» сразу после входа.
 
 ## 8. Настройки
 
 | Параметр | По умолчанию | Где | Смысл |
 |---|---|---|---|
 | `Auth__KeysDirectory` | нет (обязателен в Production) | MyApp | каталог с `*.pem` |
-| `Auth__Issuer` | `cupboard-accounts` | MyApp и AiChat | должно совпадать у обоих |
-| `Auth__Audiences__0..` | `cupboard-main`, `cupboard-chat` | MyApp | для кого выдаётся токен |
+| `Auth__Issuer` | `cupboard-accounts` | MyApp | должно совпадать с `Trust__Accounts__Issuer` сервисов |
+| `Auth__Audiences__0..` | `cupboard-main`, `cupboard-chat`, `cupboard-news`, `cupboard-tasks` | MyApp | для кого выдаётся токен |
+| `App__BaseUrl` | `http://localhost:5247` | MyApp | адрес сайта: ссылки в письмах и запасная проверка Origin при продлении сессии |
 | `Auth__AccessTokenMinutes` | 15 | MyApp | жизнь JWT |
 | `Auth__RefreshTokenDays` | 30 | MyApp | жизнь refresh-токена |
 | `Auth__SessionMaxDays` | 90 | MyApp | предел жизни сессии |
 | `Auth__RefreshReuseGraceSeconds` | 30 | MyApp | окно гонки |
-| `Auth__MetadataAddress` | нет (обязателен) | AiChat | адрес `/.well-known/openid-configuration` MyApp |
-| `Auth__Audience` | `cupboard-chat` | AiChat | свой `aud` |
+| `Trust__Accounts__MetadataAddress` | нет (обязателен) | чаты, задачи, новости | адрес `/.well-known/openid-configuration` MyApp (у чатов старое имя `Auth__MetadataAddress` тоже понимается) |
+| `Trust__Accounts__Issuer` | `cupboard-accounts` | чаты, задачи, новости | издатель токенов пользователей |
 
 ## 9. Выкладка на сервер (порядок важен)
 

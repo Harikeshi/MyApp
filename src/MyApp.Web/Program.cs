@@ -13,6 +13,12 @@ builder.WebHost.ConfigureKestrel(o =>
 
 builder.AddAppLogging();
 
+// AllowedHosts=sshch.online отсекает всё, что пришло с другим заголовком Host. Но сервисы задач, новостей и чатов
+// обращаются к MyApp напрямую по http://127.0.0.1:<порт> (ключи /.well-known/jwks.json и /internal/**), и без
+// исключения получали 400: ключи не загружались, каждый токен пользователя отвергался (401), а клиент выбрасывал
+// человека на страницу входа с «Сессия истекла». Адреса самого сервера разрешены всегда.
+builder.Services.AllowLoopbackHosts();
+
 builder.Services
     .AddApplication()
     .AddInfrastructure(builder.Configuration, builder.Environment)

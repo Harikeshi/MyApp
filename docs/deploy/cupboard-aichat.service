@@ -1,0 +1,42 @@
+# /etc/systemd/system/cupboard-aichat.service
+# Сервис чатов: отдельный процесс под отдельным пользователем и с ограничениями системы (как задачи и новости).
+# Установка: sudo systemctl daemon-reload && sudo systemctl enable --now cupboard-aichat
+
+[Unit]
+Description=cupboard chat service (AiChat)
+After=network.target postgresql.service
+
+[Service]
+User=cupboard-aichat
+Group=cupboard-aichat
+WorkingDirectory=/opt/cupboard-aichat/current
+ExecStart=/usr/bin/dotnet /opt/cupboard-aichat/current/MyApp.AiChat.Api.dll
+Restart=on-failure
+RestartSec=5
+
+# настройки и ключ модели: файл читает только root и этот пользователь (chmod 640, владелец root:cupboard-aichat)
+EnvironmentFile=/etc/cupboard-aichat/env
+
+# Файлы чатов: /var/lib/cupboard-aichat (systemd создаёт каталог и отдаёт его пользователю сервиса).
+# Вне каталога приложения: выкладка нового релиза их не трогает. Storage__RootPath=/var/lib/cupboard-aichat/files
+StateDirectory=cupboard-aichat
+StateDirectoryMode=0750
+
+# Ограничения: сервису нужны сеть (база, MyApp на localhost, шлюз модели в интернете) и свой каталог файлов.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+LockPersonality=true
+ReadOnlyPaths=/etc/cupboard-aichat
+
+[Install]
+WantedBy=multi-user.target

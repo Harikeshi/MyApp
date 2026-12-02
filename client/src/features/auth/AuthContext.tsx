@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import * as accountApi from "../../api/account";
 import type { Profile, ResetParams } from "../../api/account";
 import { ApiError } from "../../api/http";
+import { clearSearchCache } from "../../api/search";
 import { clearToken, onUnauthorized, refreshSession, setToken } from "../../api/session";
 import { initialResetParams } from "./resetLink";
 
@@ -42,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const endSession = useCallback((message: Notice | null = null) => {
     clearToken();
+    clearSearchCache();
     setUser(null);
     setNotice(message);
     setStatus("anon");
@@ -75,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus("authed");
       } catch (e: unknown) {
         if (cancelled) return;
-        if (e instanceof ApiError && e.status === 401) return; // сессию уже закрыл onUnauthorized
+        if (e instanceof ApiError && e.sessionEnded) return; // сессию уже закрыл onUnauthorized
         setUser(NO_PROFILE); // профиль не загрузился, но сессия жива: приложение всё равно открываем
         setStatus("authed");
       }
@@ -92,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       profile = await accountApi.fetchProfile();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) return; // сессию уже закрыл onUnauthorized
+      if (e instanceof ApiError && e.sessionEnded) return; // сессию уже закрыл onUnauthorized
     }
     setUser(profile);
     setNotice(null);

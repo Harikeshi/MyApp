@@ -1,14 +1,13 @@
 using Yarp.ReverseProxy.Configuration;
-using MyApp.Web.Services;
 using MyApp.Web.Internal;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace MyApp.Web.Extensions;
 
 /// <summary>
-/// Чаты (AiChat.Api) и новости (MyApp.News.Api) работают отдельными сервисами. Браузер ходит на тот же адрес, что и за
+/// Чаты (MyApp.AiChat.Api), задачи (MyApp.Tasks.Api) и новости (MyApp.News.Api) работают отдельными сервисами. Браузер ходит на тот же адрес, что и за
 /// страницей, а запросы пересылаются сервису: CORS и правки Nginx не нужны.
-///  * /api/** идёт в AiChat (адрес AiChat__BaseUrl);
+///  * /api/** идёт в сервис чатов (адрес Services__Chat__BaseUrl, по-старому AiChat__BaseUrl);
 ///  * /news/** идёт в сервис новостей (адрес Services__News__BaseUrl);
 ///  * /todos, /projects, /notes, /search, /users идут в сервис задач (адрес Services__Tasks__BaseUrl).
 /// Пересылаются только эти адреса и только после входа; токен пользователя уходит дальше как есть, и каждый сервис
@@ -18,7 +17,7 @@ public static class AiChatProxyExtensions
 {
     public static IServiceCollection AddServiceProxy(this IServiceCollection services, IConfiguration cfg)
     {
-        var address = cfg["AiChat:BaseUrl"] ?? "http://localhost:5058";
+        var address = InternalServices.ChatUrl(cfg);
         var newsAddress = cfg["Services:News:BaseUrl"] ?? InternalServices.DefaultNewsUrl;
         var tasksAddress = cfg["Services:Tasks:BaseUrl"] ?? InternalServices.DefaultTasksUrl;
 
@@ -30,6 +29,7 @@ public static class AiChatProxyExtensions
                     RouteId = "aichat",
                     ClusterId = "aichat",
                     AuthorizationPolicy = "default",          // без входа дальше не пускаем
+                    RateLimiterPolicy = "api",
                     Match = new RouteMatch { Path = "/api/{**catch-all}" }
                 },
                 new RouteConfig
@@ -115,13 +115,6 @@ public static class AiChatProxyExtensions
                     HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(2) }
                 }
             ]);
-
-        // удаление данных пользователя при удалении аккаунта (прямой вызов AiChat, не через прокси)
-        services.AddHttpClient<IChatDataCleaner, AiChatDataCleaner>(client =>
-        {
-            client.BaseAddress = new Uri(address.TrimEnd('/') + "/");
-            client.Timeout = TimeSpan.FromSeconds(60);
-        });
 
         return services;
     }

@@ -3,7 +3,6 @@ using MyApp.Application.Accounts;
 using MyApp.Infrastructure.Identity;
 using MyApp.Web.Models;
 using MyApp.Web.Security;
-using MyApp.Web.Services;
 
 namespace MyApp.Web.Endpoints;
 
@@ -65,21 +64,16 @@ public static class AccountEndpoints
         })
         .RequireAuthorization();
 
-        // удаление аккаунта: пароль обязателен; сначала чистим данные чатов в AiChat и данные модулей, потом удаляем пользователя.
+        // удаление аккаунта: пароль обязателен; сначала каждый сервис (чаты, задачи, новости) чистит данные, потом удаляем пользователя.
         // Неверный пароль отдаём как 400, а не 401: клиент на 401 завершает сессию.
         app.MapPost("/account/delete", async (
-            DeleteAccountRequest req, IAccountService accounts, IChatDataCleaner chats,
+            DeleteAccountRequest req, IAccountService accounts,
             IEnumerable<IUserDataPurger> purgers, ICurrentUser currentUser, ILoggerFactory loggers, CancellationToken ct) =>
         {
             if (!await accounts.VerifyPasswordAsync(req.Password, ct))
                 return Results.BadRequest(new { error = "Неверный пароль." });
 
-            if (!await chats.DeleteAllAsync(ct))
-                return Results.Problem(
-                    detail: "Не удалось удалить данные чатов. Аккаунт не тронут, попробуйте ещё раз позже.",
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-
-            // Данные модулей (задачи, заметки, комментарии) удаляет сам модуль: внешних ключей на пользователя в них нет.
+            // Данные сервисов (чаты, задачи, заметки, комментарии) удаляет сам сервис: внешних ключей на пользователя в них нет.
             // Если какой-то модуль не справился, аккаунт не удаляем: так данные не остаются «ничьими». Повтор безопасен.
             foreach (var purger in purgers)
             {

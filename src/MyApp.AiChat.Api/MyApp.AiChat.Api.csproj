@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- сборка MyApp.AiChat.Api; пространство имён MyApp.AiChatApi (как MyApp.TasksApi и MyApp.NewsApi) -->
+    <RootNamespace>MyApp.AiChatApi</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- нужен только для dotnet ef (стартовый проект и проект миграций): -project src/MyApp.AiChat.Api -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- общая основа сервисов: проверка токенов аккаунтов (ServiceHost), EF Core + Npgsql, проверки состояния -->
+    <ProjectReference Include="..\MyApp.Infrastructure\MyApp.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

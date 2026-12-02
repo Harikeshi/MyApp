@@ -150,13 +150,34 @@ public static class AuthEndpoints
     /// </summary>
     private static bool PassesCsrfCheck(HttpContext http)
     {
-        if (http.Request.Headers[CsrfHeader] != CsrfValue) return false;
+        var log = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Auth");
+
+        if (http.Request.Headers[CsrfHeader] != CsrfValue)
+        {
+            log.LogWarning("CSRF: нет заголовка {Header} на {Path}", CsrfHeader, http.Request.Path);
+            return false;
+        }
 
         var origin = http.Request.Headers.Origin.ToString();
         if (origin.Length == 0) return true;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
 
-        return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-               && string.Equals(uri.Scheme, http.Request.Scheme, StringComparison.OrdinalIgnoreCase)
-               && string.Equals(uri.Authority, http.Request.Host.Value, StringComparison.OrdinalIgnoreCase);
+        // 1) Origin совпадает с адресом, по которому пришёл запрос (Nginx передал Host и X-Forwarded-Proto);
+        if (string.Equals(uri.Scheme, http.Request.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Authority, http.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 2) или с адресом сайта из настроек (App:BaseUrl): прокси мог не передать схему или Host.
+        var baseUrl = http.RequestServices.GetRequiredService<IConfiguration>()["App:BaseUrl"];
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var site)
+            && string.Equals(uri.Scheme, site.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Authority, site.Authority, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        log.LogWarning(
+            "CSRF: Origin {Origin} не совпал ни с {Scheme}://{Host}, ни с App:BaseUrl {BaseUrl}. " +
+            "Проверьте, что Nginx передаёт Host и X-Forwarded-Proto",
+            origin, http.Request.Scheme, http.Request.Host.Value, baseUrl);
+        return false;
     }
 }

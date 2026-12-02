@@ -142,7 +142,7 @@ public class ServiceIntegrationTests(ApiFactory factory) : IClassFixture<ApiFact
         var id = await UserIdAsync(client);
 
         // любой из сервисов недоступен: аккаунт НЕ удаляется
-        foreach (var broken in new ApiFactory.FakePurger[] { factory.NewsPurger, factory.TasksPurger })
+        foreach (var broken in new ApiFactory.FakePurger[] { factory.NewsPurger, factory.TasksPurger, factory.ChatPurger })
         {
             broken.Fail = true;
             try
@@ -162,5 +162,6 @@ public class ServiceIntegrationTests(ApiFactory factory) : IClassFixture<ApiFact
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         Assert.Contains(id, factory.NewsPurger.Purged);
         Assert.Contains(id, factory.TasksPurger.Purged);
+        Assert.Contains(id, factory.ChatPurger.Purged);
     }
 }

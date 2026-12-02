@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Серверная часть выкладки сервиса задач. Положить в /usr/local/bin/tasks-deploy.sh (root:root, chmod 755);
-# вызывается из publish-news.sh через sudo. Раскладка: /opt/cupboard-tasks/releases/<время>, ссылка current на рабочий релиз.
+# вызывается из publish-tasks.sh через sudo. Раскладка: /opt/cupboard-tasks/releases/<время>, ссылка current на рабочий релиз.
 # Не получилось поднять сервис: возвращается прежний релиз.
 
 set -euo pipefail

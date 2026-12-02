@@ -59,8 +59,8 @@ public static class DependencyInjection
         // Identity по-прежнему хранит пользователей и пароли и шлёт письма (подтверждение почты, сброс пароля),
         // но токены теперь выдаёт AuthService, а не встроенный /login. Подробности: docs/AUTH.md.
         services.AddOptions<AuthOptions>().BindConfiguration(AuthOptions.SectionName);
-        services.AddSingleton<SigningKeyStore>();
-        services.AddSingleton<ServiceTokenFactory>();   // токены для вызовов между сервисами (удаление данных пользователя в новостях)      // ключи читаются при старте; нет ключа в Production = приложение не запустится
+        services.AddSingleton<SigningKeyStore>();       // ключи читаются при первом обращении; нет ключа в Production = ошибка
+        services.AddSingleton<ServiceTokenFactory>();   // токены для служебных вызовов (удаление данных пользователя в сервисах)
         services.AddScoped<IAuthService, AuthService>();
 
         // AddIdentityApiEndpoints выбрал своей схемой по умолчанию «Identity.Bearer» (зашифрованные билеты).

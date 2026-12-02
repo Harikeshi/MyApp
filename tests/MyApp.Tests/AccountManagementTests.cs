@@ -49,12 +49,12 @@ public class AccountManagementTests(ApiFactory factory) : IClassFixture<ApiFacto
     {
         var email = await factory.CreateConfirmedUserAsync();
         var client = await AuthenticatedAsync(email);
-        var callsBefore = factory.ChatCleaner.Calls;
+        var callsBefore = factory.ChatPurger.Purged.Count;
 
         var response = await client.PostAsJsonAsync("/account/delete", new { password = "wrong-password" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(callsBefore, factory.ChatCleaner.Calls);   // чаты не трогали
+        Assert.Equal(callsBefore, factory.ChatPurger.Purged.Count);   // чаты не трогали
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/me")).StatusCode);
     }
 
@@ -63,12 +63,12 @@ public class AccountManagementTests(ApiFactory factory) : IClassFixture<ApiFacto
     {
         var email = await factory.CreateConfirmedUserAsync();
         var client = await AuthenticatedAsync(email);
-        var callsBefore = factory.ChatCleaner.Calls;
+        var callsBefore = factory.ChatPurger.Purged.Count;
 
         var response = await client.PostAsJsonAsync("/account/delete", new { password = ApiFactory.DefaultPassword });
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Equal(callsBefore + 1, factory.ChatCleaner.Calls);
+        Assert.Equal(callsBefore + 1, factory.ChatPurger.Purged.Count);
 
         var login = await factory.CreateClient().PostAsJsonAsync("/auth/login",
             new { email, password = ApiFactory.DefaultPassword });
@@ -80,7 +80,7 @@ public class AccountManagementTests(ApiFactory factory) : IClassFixture<ApiFacto
     {
         var email = await factory.CreateConfirmedUserAsync();
         var client = await AuthenticatedAsync(email);
-        factory.ChatCleaner.Result = false;
+        factory.ChatPurger.Fail = true;
         try
         {
             var response = await client.PostAsJsonAsync("/account/delete", new { password = ApiFactory.DefaultPassword });
@@ -90,7 +90,7 @@ public class AccountManagementTests(ApiFactory factory) : IClassFixture<ApiFacto
         }
         finally
         {
-            factory.ChatCleaner.Result = true;
+            factory.ChatPurger.Fail = false;
         }
     }
 

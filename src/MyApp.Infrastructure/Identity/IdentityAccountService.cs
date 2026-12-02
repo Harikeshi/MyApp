@@ -100,7 +100,7 @@ public class IdentityAccountService(
         var user = await users.FindByIdAsync(currentUser.Id);
         if (user is null) return false;
 
-        // Задачи удаляются каскадом (внешний ключ Todos.UserId ... ON DELETE CASCADE).
+        // Данные в сервисах (чаты, задачи, новости) к этому моменту уже удалены (/account/delete), здесь только аккаунт и его сессии.
         var result = await users.DeleteAsync(user);
         return result.Succeeded;
     }

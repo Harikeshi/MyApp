@@ -89,8 +89,10 @@ public static class WebApplicationExtensions
             log.LogWarning("AllowedHosts = * : задайте адрес сайта (AllowedHosts=sshch.online), иначе принимается любой заголовок Host");
         if ((app.Configuration["Security:CspMode"] ?? "report-only") != "enforce")
             log.LogWarning("CSP работает не в режиме enforce (Security:CspMode): политика только сообщает о нарушениях");
+        if (string.IsNullOrEmpty(app.Configuration["App:BaseUrl"]))
+            log.LogWarning("App:BaseUrl не задан: ссылки в письмах ведут на localhost, а продление сессии зависит от того, передаёт ли Nginx Host и X-Forwarded-Proto");
         if (string.IsNullOrEmpty(app.Configuration["DataProtection:KeysPath"]))
-            log.LogWarning("DataProtection:KeysPath не задан: ключи не сохраняются, после перезапуска все токены станут недействительны");
+            log.LogWarning("DataProtection:KeysPath не задан: после перезапуска перестанут работать ссылки подтверждения почты и сброса пароля из уже отправленных писем");
 
         return app;
     }

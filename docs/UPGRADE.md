@@ -19,7 +19,7 @@
 | **MyApp** (шлюз и аккаунты) | ваш прежний | `cupboard_accounts` | клиент, вход, сессии, пересылка запросов, внутренние вызовы |
 | **cupboard-tasks** | 5300 | `cupboard_tasks` | задачи, проекты и разделы, заметки с картинками, поиск |
 | **cupboard-news** | 5200 | `cupboard_news` | ленты, переводы, комментарии |
-| **AiChat** | 5058 | прежняя | чаты |
+| **cupboard-aichat** | 5058 | прежняя база AiChat | чаты (MyApp.AiChat.Api, см. AICHAT_SERVICE.md) |
 
 Что это даёт по безопасности:
 * у каждого сервиса **своя база и своя роль PostgreSQL**: взлом одного не открывает данные других;
@@ -240,6 +240,8 @@
 | MyApp не стартует, ошибка подключения | `ConnectionStrings__Accounts` неверна | проверьте пароль и базу; роль `cupboard_accounts_app` |
 | `/health/ready` 503 «migrations» | миграции не применены | шаг 4.4.3 |
 | Вход работает, а «Задачи»/«Новости» дают 502 | сервис не запущен или другой порт | `systemctl status cupboard-tasks`; порты 5300 и 5200; `Services__Tasks__BaseUrl` |
+| Сразу после входа «Сессия истекла, войдите снова» (или «Сервис не принял вход») | сервисы не получают ключи: MyApp отвечает 400 на `Host: 127.0.0.1` из-за `AllowedHosts` | исправлено в коде (адреса сервера разрешены всегда); проверка: `curl -i http://127.0.0.1:<порт MyApp>/.well-known/jwks.json` даёт 200 |
+| Выбрасывает на вход раз в 15 минут и после обновления страницы | продление отклонено проверкой Origin (журнал MyApp: «CSRF: Origin ...») | Nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;` и задайте `App__BaseUrl=https://sshch.online` |
 | Сервисы дают 401 на всё | не видят ключи аккаунтов | в журнале «IDX20803»: проверьте `Trust__Accounts__MetadataAddress` (порт MyApp!), что MyApp запущен |
 | Чаты дают 401 | AiChat не переведён | `env-aichat.example`: `Auth__MetadataAddress`; удалить `DataProtection__KeysPath` |
 | Сервис не стартует: «Не задан Trust:Accounts:MetadataAddress» / «ConnectionStrings:Tasks» | не заполнен файл окружения | `/etc/cupboard-<сервис>/env` |

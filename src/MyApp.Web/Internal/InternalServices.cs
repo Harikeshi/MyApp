@@ -17,6 +17,7 @@ public static class InternalServices
 {
     public const string DefaultNewsUrl = "http://127.0.0.1:5200";
     public const string DefaultTasksUrl = "http://127.0.0.1:5300";
+    public const string DefaultChatUrl = "http://127.0.0.1:5058";
 
     public const string NewsScheme = "ServiceNews";
     public const string TasksScheme = "ServiceTasks";
@@ -24,7 +25,7 @@ public static class InternalServices
     public const string TasksPolicy = "TasksService";
 
     /// <summary>
-    /// Связь с отдельными сервисами (новости, задачи) в обе стороны.
+    /// Связь с отдельными сервисами (новости, задачи, чаты) в обе стороны.
     ///  * Мы вызываем их (удаление данных пользователя): токен подписываем СВОИМ ключом, они проверят его по нашему JWKS.
     ///  * Они вызывают нас (имена, поиск пользователей): их токен проверяем по ИХ открытым ключам. Приватных ключей
     ///    сервисов у нас нет, поэтому подделать «вызов от новостей» или «от задач» нельзя.
@@ -36,6 +37,7 @@ public static class InternalServices
     {
         var news = Read(cfg, "News", DefaultNewsUrl);
         var tasks = Read(cfg, "Tasks", DefaultTasksUrl);
+        var chat = ChatUrl(cfg);
 
         services.AddAuthentication()
             .AddTrustedJwt(NewsScheme, cfg["Trust:News:Issuer"] ?? "cupboard-news", AuthOptions.MainAudience, MetadataOf(news))
@@ -63,14 +65,27 @@ public static class InternalServices
         services.AddHttpClient<RemoteTasksPurger>(c => Configure(c, tasks.BaseUrl, TimeSpan.FromSeconds(30)));
         services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<RemoteNewsPurger>());
         services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<RemoteTasksPurger>());
+        // чаты: тот же служебный вызов; на модель запрос не идёт, но файлов может быть много, поэтому минута
+        services.AddHttpClient<RemoteChatPurger>(c => Configure(c, chat, TimeSpan.FromSeconds(60)));
+        services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<RemoteChatPurger>());
 
         // /health/news и /health/tasks: живы ли сервисы. Отдельно от /health/ready: их сбой не делает приложение «неготовым».
         services.AddHttpClient<NewsServiceHealthCheck>(c => Configure(c, news.BaseUrl, TimeSpan.FromSeconds(5)));
         services.AddHttpClient<TasksServiceHealthCheck>(c => Configure(c, tasks.BaseUrl, TimeSpan.FromSeconds(5)));
+        services.AddHttpClient<ChatServiceHealthCheck>(c => Configure(c, chat, TimeSpan.FromSeconds(5)));
         services.AddHealthChecks()
             .AddCheck<NewsServiceHealthCheck>("news", tags: ["news"])
-            .AddCheck<TasksServiceHealthCheck>("tasks", tags: ["tasks"]);
+            .AddCheck<TasksServiceHealthCheck>("tasks", tags: ["tasks"])
+            .AddCheck<ChatServiceHealthCheck>("chat", tags: ["chat"]);
         return services;
+    }
+
+    /// <summary>Адрес сервиса чатов: Services:Chat:BaseUrl, для старых настроек AiChat:BaseUrl.</summary>
+    public static string ChatUrl(IConfiguration cfg)
+    {
+        var url = cfg["Services:Chat:BaseUrl"];
+        if (string.IsNullOrWhiteSpace(url)) url = cfg["AiChat:BaseUrl"];
+        return string.IsNullOrWhiteSpace(url) ? DefaultChatUrl : url;
     }
 
     private static ServiceEndpointOptions Read(IConfiguration cfg, string name, string defaultUrl)
@@ -146,6 +161,9 @@ public sealed class RemoteNewsPurger(HttpClient http, ServiceTokenFactory tokens
 public sealed class RemoteTasksPurger(HttpClient http, ServiceTokenFactory tokens)
     : RemotePurger(http, tokens, "tasks", AuthOptions.TasksAudience, "tasks:purge");
 
+public sealed class RemoteChatPurger(HttpClient http, ServiceTokenFactory tokens)
+    : RemotePurger(http, tokens, "chat", AuthOptions.ChatAudience, "chats:purge");
+
 public abstract class ServiceHealthCheck(HttpClient http, string path, string name) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
@@ -167,3 +185,5 @@ public abstract class ServiceHealthCheck(HttpClient http, string path, string na
 public sealed class NewsServiceHealthCheck(HttpClient http) : ServiceHealthCheck(http, "health/news", "новостей");
 
 public sealed class TasksServiceHealthCheck(HttpClient http) : ServiceHealthCheck(http, "health/ready", "задач");
+
+public sealed class ChatServiceHealthCheck(HttpClient http) : ServiceHealthCheck(http, "health/ready", "чатов");

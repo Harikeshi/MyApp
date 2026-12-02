@@ -15,7 +15,11 @@ public static class HealthEndpoints
             Predicate = r => r.Tags.Contains("ready")
         });
 
-        // новости: источники обновляются (отдельно от ready: сбой ленты не делает приложение «неготовым»)
+        // отдельные сервисы (отдельно от ready: сбой одного сервиса не делает приложение «неготовым»)
+        app.MapHealthChecks("/health/chat", new HealthCheckOptions
+        {
+            Predicate = r => r.Tags.Contains("chat")
+        });
         app.MapHealthChecks("/health/tasks", new HealthCheckOptions
         {
             Predicate = r => r.Tags.Contains("tasks")

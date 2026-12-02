@@ -26,7 +26,6 @@ using MyApp.Infrastructure.Auth;
 using MyApp.Web.Internal;
 using MyApp.Infrastructure.Identity;
 using MyApp.Infrastructure.Persistence; 
-using MyApp.Web.Services;
 
 namespace MyApp.Tests;
 
@@ -58,28 +57,26 @@ public class ApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<CapturingEmailSender>();
             services.AddSingleton<IEmailSender<ApplicationUser>>(sp => sp.GetRequiredService<CapturingEmailSender>());
 
-            // Сервис новостей в тестах не запущен: его служебные вызовы подменяем заглушкой, а его открытые ключи
+            // Сервисы новостей, задач и чатов в тестах не запущены: их служебные вызовы подменяем заглушкой, а его открытые ключи
             // вместо загрузки по сети берём из ключа теста.
             services.RemoveAll<IUserDataPurger>();
             services.AddSingleton(new FakeNewsPurger("news"));
             services.AddSingleton(new FakeTasksPurger("tasks"));
             services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<FakeNewsPurger>());
             services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<FakeTasksPurger>());
+            services.AddSingleton(new FakeChatPurger("chat"));
+            services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<FakeChatPurger>());
             services.PostConfigure<JwtBearerOptions>(InternalServices.NewsScheme, o => o.ConfigurationManager = StaticKeys("cupboard-news", _newsKey, "news-test"));
             services.PostConfigure<JwtBearerOptions>(InternalServices.TasksScheme, o => o.ConfigurationManager = StaticKeys("cupboard-tasks", _tasksKey, "tasks-test"));
 
             // TestServer не сообщает адрес клиента, а /internal/** пускает только loopback: подставляем 127.0.0.1
             services.AddSingleton<IStartupFilter, LoopbackStartupFilter>();
-
-            // в тестах AiChat не запущен: очистку его данных подменяем заглушкой
-            services.AddSingleton<FakeChatDataCleaner>();
-            services.AddSingleton<IChatDataCleaner>(sp => sp.GetRequiredService<FakeChatDataCleaner>());
         });
     }
 
     public CapturingEmailSender Emails => Services.GetRequiredService<CapturingEmailSender>();
 
-    public FakeChatDataCleaner ChatCleaner => Services.GetRequiredService<FakeChatDataCleaner>();
+    public FakeChatPurger ChatPurger => Services.GetRequiredService<FakeChatPurger>();
 
     public FakeNewsPurger NewsPurger => Services.GetRequiredService<FakeNewsPurger>();
 
@@ -194,6 +191,8 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     public sealed class FakeTasksPurger(string module) : FakePurger(module);
 
+    public sealed class FakeChatPurger(string module) : FakePurger(module);
+
     private sealed class LoopbackStartupFilter : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
@@ -205,18 +204,6 @@ public class ApiFactory : WebApplicationFactory<Program>
             });
             next(app);
         };
-    }
-
-    public class FakeChatDataCleaner : IChatDataCleaner
-    {
-        public int Calls { get; private set; }
-        public bool Result { get; set; } = true;
-
-        public Task<bool> DeleteAllAsync(CancellationToken ct)
-        {
-            Calls++;
-            return Task.FromResult(Result);
-        }
     }
 
     public class CapturingEmailSender : IEmailSender<ApplicationUser>

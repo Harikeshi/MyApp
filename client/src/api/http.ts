@@ -5,6 +5,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** true: сессия закончилась, приложение уже вернуло пользователя на страницу входа. */
+    public readonly sessionEnded = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -37,34 +39,38 @@ async function serverMessage(res: Response): Promise<string | null> {
 
 /**
  * fetch с токеном. Ответ 401 — токен доступа мог просто истечь: один раз обновляем его через refresh-токен
- * и повторяем запрос. Если не вышло, сессия закончилась.
+ * и повторяем запрос.
+ *  * refresh отказал (cookie нет, сессия закрыта) — сессия закончилась, возвращаем на страницу входа;
+ *  * refresh прошёл, а сервис всё равно ответил 401 — сессия жива, токен свежий, но этот сервис не смог его проверить
+ *    (например, не достучался до ключей аккаунтов). Выход тут не поможет: показываем ошибку, пользователь остаётся в приложении.
  */
 async function authFetch(path: string, init: RequestInit): Promise<Response> {
   const attempt = () => {
     const headers = { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${getToken()}` };
     return fetch(path, { ...init, headers });
   };
+  const sessionEnded = (): never => {
+    notifyUnauthorized();
+    throw new ApiError(401, "Сессия истекла, войдите снова", true);
+  };
 
   // Токен доступа живёт только в памяти: после перезагрузки страницы его нет, и первым делом берём новый по cookie.
   if (!getToken()) {
     const first = await refreshSession();
     if (first === "offline") throw new ApiError(0, "Нет связи с сервером");
-    if (first === "denied") {
-      notifyUnauthorized();
-      throw new ApiError(401, "Войдите, чтобы увидеть данные");
-    }
+    if (first === "denied") sessionEnded();
   }
 
   let res = await attempt();
-  if (res.status === 401) {
-    const refreshed = await refreshSession();
-    if (refreshed === "offline") throw new ApiError(0, "Нет связи с сервером");
-    if (refreshed === "ok") res = await attempt();
-  }
+  if (res.status !== 401) return res;
 
+  const refreshed = await refreshSession();
+  if (refreshed === "offline") throw new ApiError(0, "Нет связи с сервером");
+  if (refreshed === "denied") sessionEnded();
+
+  res = await attempt();
   if (res.status === 401) {
-    notifyUnauthorized(); // сессия закончилась: приложение вернёт пользователя на страницу входа
-    throw new ApiError(401, "Сессия истекла, войдите снова");
+    throw new ApiError(401, "Сервис не принял вход (ошибка настройки сервера). Сессия сохранена, попробуйте позже");
   }
   return res;
 }

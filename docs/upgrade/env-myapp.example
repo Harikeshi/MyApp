@@ -10,10 +10,14 @@ ConnectionStrings__Accounts=Host=localhost;Database=cupboard_accounts;Username=c
 Auth__KeysDirectory=/etc/myapp/jwt
 
 # Где остальные сервисы. По умолчанию как ниже, менять нужно только если у вас другие порты.
-AiChat__BaseUrl=http://127.0.0.1:5058
+# чаты: раньше AiChat__BaseUrl (старое имя тоже понимается)
+Services__Chat__BaseUrl=http://127.0.0.1:5058
 Services__News__BaseUrl=http://127.0.0.1:5200
 Services__Tasks__BaseUrl=http://127.0.0.1:5300
 
-# Рекомендуется (этап 0): задать адрес сайта и включить CSP после проверки
+# Рекомендуется (этап 0): задать адрес сайта и включить CSP после проверки.
+# localhost/127.0.0.1 MyApp добавляет к списку сам: по ним к нему обращаются сервисы этого же сервера.
 AllowedHosts=sshch.online
+# адрес сайта: ссылки в письмах и проверка Origin при продлении сессии
+App__BaseUrl=https://sshch.online
 Security__CspMode=report-only

@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/MyApp.AiChat.Api/MyApp.AiChat.Api.csproj" />
     <Project Path="src/MyApp.Application/MyApp.Application.csproj" />
     <Project Path="src/MyApp.Domain/MyApp.Domain.csproj" />
     <Project Path="src/MyApp.Infrastructure/MyApp.Infrastructure.csproj" />
@@ -9,6 +10,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MyApp.Tests/MyApp.Tests.csproj" />
+    <Project Path="tests/MyApp.AiChat.Tests/MyApp.AiChat.Tests.csproj" />
     <Project Path="tests/MyApp.News.Tests/MyApp.News.Tests.csproj" />
     <Project Path="tests/MyApp.Tasks.Tests/MyApp.Tasks.Tests.csproj" />
   </Folder>

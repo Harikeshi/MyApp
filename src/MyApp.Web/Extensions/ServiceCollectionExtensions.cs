@@ -3,10 +3,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HostFiltering;
 using MyApp.Application.Abstractions;
+using MyApp.Infrastructure.Auth;
 using MyApp.Web.Internal;
 using MyApp.Web.Security;
-using MyApp.Web.Services;
 using Serilog;
 
 namespace MyApp.Web.Extensions;
@@ -24,6 +25,26 @@ public static class ServiceCollectionExtensions
         return builder;
     }
 
+    /// <summary>
+    /// К списку AllowedHosts добавляются адреса самого сервера (localhost, 127.0.0.1, [::1]): по ним MyApp вызывают
+    /// сервисы на этой же машине. Если в AllowedHosts «*», ничего не меняется.
+    /// Снаружи такой Host ничего не даёт: ссылки в письмах строятся из App:BaseUrl, а не из заголовка запроса.
+    /// </summary>
+    public static IServiceCollection AllowLoopbackHosts(this IServiceCollection services)
+    {
+        services.PostConfigure<HostFilteringOptions>(o =>
+        {
+            if (o.AllowedHosts.Count == 0 || o.AllowedHosts.Contains("*")) return;
+
+            // AllowedHosts из настроек это массив фиксированной длины: Add бросает исключение, поэтому список собирается заново
+            o.AllowedHosts = o.AllowedHosts
+                .Concat(["localhost", "127.0.0.1", "[::1]"])
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        });
+        return services;
+    }
+
     public static IServiceCollection AddWebDefaults(this IServiceCollection services, IConfiguration cfg)
     {
         services.AddOpenApi();
@@ -32,7 +53,7 @@ public static class ServiceCollectionExtensions
 
         // текущий пользователь для слоя Application
         services.AddHttpContextAccessor();
-        services.AddScoped<ICurrentUser, CurrentUser>();
+        services.AddScoped<ICurrentUser, ClaimsCurrentUser>();   // тот же класс, что у сервисов: id из sub
 
         // проверка запросов и JSON (приоритет словом, а не числом)
         services.AddValidation();
@@ -50,7 +71,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<RegistrationGate>();
         services.AddAppRateLimiting();
 
-        // отдельные сервисы: чаты (AiChat) и новости (MyApp.News.Api): пересылка запросов и служебные вызовы между сервисами
+        // отдельные сервисы (чаты, задачи, новости): пересылка запросов и служебные вызовы между сервисами
         services.AddServiceProxy(cfg);
         services.AddInternalServices(cfg);
 
@@ -79,14 +100,9 @@ public static class ServiceCollectionExtensions
                     });
             });
 
-            // Обычное API (задачи, проекты, заметки): лимит на пользователя, без входа на IP.
+            // Пересылка в сервисы (чаты, задачи, новости): лимит на пользователя, без входа на IP.
+            // Более точные лимиты (картинки, поиск) у самих сервисов.
             o.AddPolicy("api", http => PerUser(http, "RateLimit:ApiPerMinute", 300));
-
-            // загрузка картинок заметок: тяжёлые запросы
-            o.AddPolicy("upload", http => PerUser(http, "RateLimit:UploadPerMinute", 20));
-
-            // поиск (запросы с подстрокой в базе и в списке чатов)
-            o.AddPolicy("search", http => PerUser(http, "RateLimit:SearchPerMinute", 60));
 
             o.OnRejected = (ctx, ct) =>
             {
