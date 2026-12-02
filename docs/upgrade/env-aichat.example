@@ -1,0 +1,6 @@
+# Окружение AiChat в НОВОЙ версии (отличия от старой):
+#   DataProtection__KeysPath  -> УДАЛИТЬ. Общий ключ с MyApp больше не нужен (и доступ пользователя AiChat к каталогу ключей MyApp закройте).
+#   ConnectionStrings__...    -> как было (у чатов своя база, она не меняется)
+Auth__MetadataAddress=http://127.0.0.1:<порт MyApp>/.well-known/openid-configuration
+# Auth__Issuer=cupboard-accounts     (по умолчанию; менять только если меняли в MyApp)
+# Auth__Audience=cupboard-chat       (по умолчанию)

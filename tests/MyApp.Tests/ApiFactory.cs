@@ -36,6 +36,14 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     // Ключ «сервиса новостей» для тестов: им подписываются служебные токены, которые MyApp принимает на /internal/**.
     private readonly ECDsa _newsKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private readonly ECDsa _tasksKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+    private static StaticConfigurationManager<OpenIdConnectConfiguration> StaticKeys(string issuer, ECDsa key, string kid)
+    {
+        var config = new OpenIdConnectConfiguration { Issuer = issuer };
+        config.SigningKeys.Add(new ECDsaSecurityKey(key) { KeyId = kid });
+        return new StaticConfigurationManager<OpenIdConnectConfiguration>(config);
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -47,22 +55,18 @@ public class ApiFactory : WebApplicationFactory<Program>
             _conn.Open();
             // три модуля на одном соединении: SQLite в памяти (схемы accounts, tasks, news он игнорирует)
             services.AddDbContext<AccountsDbContext>(o => o.UseSqlite(_conn));
-            services.AddDbContext<TasksDbContext>(o => o.UseSqlite(_conn));
             services.AddSingleton<CapturingEmailSender>();
             services.AddSingleton<IEmailSender<ApplicationUser>>(sp => sp.GetRequiredService<CapturingEmailSender>());
 
             // Сервис новостей в тестах не запущен: его служебные вызовы подменяем заглушкой, а его открытые ключи
             // вместо загрузки по сети берём из ключа теста.
             services.RemoveAll<IUserDataPurger>();
-            services.AddScoped<IUserDataPurger, TasksDataPurger>();
-            services.AddSingleton<FakeNewsPurger>();
+            services.AddSingleton(new FakeNewsPurger("news"));
+            services.AddSingleton(new FakeTasksPurger("tasks"));
             services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<FakeNewsPurger>());
-            services.PostConfigure<JwtBearerOptions>(InternalServices.NewsScheme, o =>
-            {
-                var config = new OpenIdConnectConfiguration { Issuer = "cupboard-news" };
-                config.SigningKeys.Add(new ECDsaSecurityKey(_newsKey) { KeyId = "news-test" });
-                o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(config);
-            });
+            services.AddScoped<IUserDataPurger>(sp => sp.GetRequiredService<FakeTasksPurger>());
+            services.PostConfigure<JwtBearerOptions>(InternalServices.NewsScheme, o => o.ConfigurationManager = StaticKeys("cupboard-news", _newsKey, "news-test"));
+            services.PostConfigure<JwtBearerOptions>(InternalServices.TasksScheme, o => o.ConfigurationManager = StaticKeys("cupboard-tasks", _tasksKey, "tasks-test"));
 
             // TestServer не сообщает адрес клиента, а /internal/** пускает только loopback: подставляем 127.0.0.1
             services.AddSingleton<IStartupFilter, LoopbackStartupFilter>();
@@ -79,20 +83,29 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     public FakeNewsPurger NewsPurger => Services.GetRequiredService<FakeNewsPurger>();
 
+    public FakeTasksPurger TasksPurger => Services.GetRequiredService<FakeTasksPurger>();
+
     /// <summary>Служебный токен «от сервиса новостей» (подписан ключом теста, который MyApp считает ключом новостей).</summary>
-    public string CreateNewsServiceToken(string scope = "users:names", string audience = "cupboard-main", string tokenUse = "service")
+    public string CreateNewsServiceToken(string scope = "users:names", string audience = "cupboard-main", string tokenUse = "service") =>
+        CreateServiceToken("cupboard-news", _newsKey, "news-test", scope, audience, tokenUse);
+
+    /// <summary>Служебный токен «от сервиса задач».</summary>
+    public string CreateTasksServiceToken(string scope = "users:lookup", string audience = "cupboard-main", string tokenUse = "service") =>
+        CreateServiceToken("cupboard-tasks", _tasksKey, "tasks-test", scope, audience, tokenUse);
+
+    private static string CreateServiceToken(string issuer, ECDsa key, string kid, string scope, string audience, string tokenUse)
     {
         var now = DateTime.UtcNow;
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
-            Issuer = "cupboard-news",
+            Issuer = issuer,
             IssuedAt = now,
             NotBefore = now,
             Expires = now.AddMinutes(1),
-            SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(_newsKey) { KeyId = "news-test" }, SecurityAlgorithms.EcdsaSha256),
+            SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(key) { KeyId = kid }, SecurityAlgorithms.EcdsaSha256),
             Claims = new Dictionary<string, object>
             {
-                ["sub"] = "service:cupboard-news",
+                ["sub"] = $"service:{issuer}",
                 ["token_use"] = tokenUse,
                 ["scope"] = scope,
                 ["aud"] = audience
@@ -143,8 +156,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         var sp = scope.ServiceProvider;
         foreach (DbContext context in new DbContext[]
                  {
-                     sp.GetRequiredService<AccountsDbContext>(),
-                     sp.GetRequiredService<TasksDbContext>()
+                     sp.GetRequiredService<AccountsDbContext>()
                  })
             context.GetService<IRelationalDatabaseCreator>().CreateTables();
         return host;
@@ -157,25 +169,30 @@ public class ApiFactory : WebApplicationFactory<Program>
         {
             _conn.Dispose();
             _newsKey.Dispose();
+            _tasksKey.Dispose();
         }
     }
 
     public record LoginTokens(string AccessToken, string RefreshToken);
 
-    /// <summary>Заглушка вызова сервиса новостей при удалении аккаунта.</summary>
-    public class FakeNewsPurger : IUserDataPurger
+    /// <summary>Заглушка вызова отдельного сервиса при удалении аккаунта.</summary>
+    public abstract class FakePurger(string module) : IUserDataPurger
     {
-        public string Module => "news";
+        public string Module => module;
         public List<string> Purged { get; } = [];
         public bool Fail { get; set; }
 
         public Task PurgeAsync(string userId, CancellationToken ct)
         {
-            if (Fail) throw new HttpRequestException("сервис новостей недоступен");
+            if (Fail) throw new HttpRequestException($"сервис {module} недоступен");
             Purged.Add(userId);
             return Task.CompletedTask;
         }
     }
+
+    public sealed class FakeNewsPurger(string module) : FakePurger(module);
+
+    public sealed class FakeTasksPurger(string module) : FakePurger(module);
 
     private sealed class LoopbackStartupFilter : IStartupFilter
     {

@@ -58,6 +58,54 @@ public class ServiceIntegrationTests(ApiFactory factory) : IClassFixture<ApiFact
     }
 
     [Fact]
+    public async Task Names_are_given_to_the_tasks_service_too()
+    {
+        var user = await factory.CreateAuthenticatedClientAsync();
+        var id = await UserIdAsync(user);
+
+        var response = await PostNamesAsync(factory.CreateClient(), factory.CreateTasksServiceToken(), id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Test User", (await response.Content.ReadFromJsonAsync<Dictionary<string, string>>())![id]);
+    }
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, string? token, object body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Only_the_tasks_service_may_search_users_and_check_that_they_exist()
+    {
+        var user = await factory.CreateAuthenticatedClientAsync();
+        var id = await UserIdAsync(user);
+        var client = factory.CreateClient();
+        var tasks = factory.CreateTasksServiceToken();
+
+        // сервис задач: поиск по имени (имя тестового пользователя «Test User») и проверка существования
+        var found = await (await PostAsync(client, "/internal/users/search", tasks, new { query = "test user", take = 20 }))
+            .Content.ReadFromJsonAsync<List<JsonElement>>();
+        Assert.Contains(found!, u => u.GetProperty("id").GetString() == id);
+        Assert.DoesNotContain(found!, u => u.TryGetProperty("email", out _));          // почта наружу не отдаётся
+
+        var exist = await (await PostAsync(client, "/internal/users/exist", tasks, new { ids = new[] { id, "no-such-user" } }))
+            .Content.ReadFromJsonAsync<List<string>>();
+        Assert.Equal(new[] { id }, exist);
+
+        // сервис новостей: даже с тем же scope эти адреса ему не открыты (граница по схеме входа, не по полю scope)
+        var news = factory.CreateNewsServiceToken(scope: "users:lookup");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(client, "/internal/users/search", news, new { query = "test user" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(client, "/internal/users/exist", news, new { ids = new[] { id } })).StatusCode);
+
+        // обычный пользователь и запрос без токена
+        var userToken = user.DefaultRequestHeaders.Authorization!.Parameter;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(client, "/internal/users/search", userToken, new { query = "test user" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(client, "/internal/users/exist", null, new { ids = new[] { id } })).StatusCode);
+    }
+
+    [Fact]
     public async Task A_news_service_token_is_not_a_user_token()
     {
         // служебный токен новостей не открывает обычные адреса приложения
@@ -85,7 +133,7 @@ public class ServiceIntegrationTests(ApiFactory factory) : IClassFixture<ApiFact
     }
 
     [Fact]
-    public async Task Delete_account_clears_news_data_and_is_aborted_when_the_news_service_fails()
+    public async Task Delete_account_clears_data_in_every_service_and_is_aborted_when_one_of_them_fails()
     {
         var email = await factory.CreateConfirmedUserAsync();
         var tokens = await factory.LoginAsync(email);
@@ -93,22 +141,26 @@ public class ServiceIntegrationTests(ApiFactory factory) : IClassFixture<ApiFact
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
         var id = await UserIdAsync(client);
 
-        // сервис новостей недоступен: аккаунт НЕ удаляется
-        factory.NewsPurger.Fail = true;
-        try
+        // любой из сервисов недоступен: аккаунт НЕ удаляется
+        foreach (var broken in new ApiFactory.FakePurger[] { factory.NewsPurger, factory.TasksPurger })
         {
-            var failed = await client.PostAsJsonAsync("/account/delete", new { password = ApiFactory.DefaultPassword });
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/me")).StatusCode);
-        }
-        finally
-        {
-            factory.NewsPurger.Fail = false;
+            broken.Fail = true;
+            try
+            {
+                var failed = await client.PostAsJsonAsync("/account/delete", new { password = ApiFactory.DefaultPassword });
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/me")).StatusCode);
+            }
+            finally
+            {
+                broken.Fail = false;
+            }
         }
 
-        // сервис ответил: данные новостей очищены, аккаунт удалён
+        // сервисы ответили: их данные очищены, аккаунт удалён
         var deleted = await client.PostAsJsonAsync("/account/delete", new { password = ApiFactory.DefaultPassword });
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         Assert.Contains(id, factory.NewsPurger.Purged);
+        Assert.Contains(id, factory.TasksPurger.Purged);
     }
 }

@@ -11,6 +11,13 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddSingleton(TimeProvider.System);
+        return services;
+    }
+
+    /// <summary>Прикладной слой сервиса задач (MyApp.Tasks.Api): задачи, проекты, заметки, поиск.</summary>
+    public static IServiceCollection AddTasksApplication(this IServiceCollection services)
+    {
+        services.AddSingleton(TimeProvider.System);
         services.AddScoped<TodoService>();
         services.AddScoped<ProjectService>();
         services.AddScoped<NoteService>();

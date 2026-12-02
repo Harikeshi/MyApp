@@ -32,6 +32,7 @@ public class JwtAuthTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Contains("cupboard-main", jwt.Audiences);
         Assert.Contains("cupboard-chat", jwt.Audiences);
         Assert.Contains("cupboard-news", jwt.Audiences);
+        Assert.Contains("cupboard-tasks", jwt.Audiences);
         Assert.False(string.IsNullOrEmpty(jwt.Subject));
         Assert.True(Guid.TryParse(jwt.GetClaim("sid").Value, out _));
         Assert.Equal(TimeSpan.FromMinutes(15), jwt.ValidTo - jwt.ValidFrom);

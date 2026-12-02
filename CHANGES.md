@@ -148,3 +148,21 @@
 - Выкладка: `publish-news.sh`, `docs/deploy/` (systemd, серверный скрипт, окружение), `docs/STAGE3_NEWS_DB.sql` (база и роли).
 - **Миграции новостной базы** создаёте вы: `dotnet ef migrations add InitialNews --context NewsDbContext --project src/MyApp.News.Api ...`.
 - Тесты: `tests/MyApp.News.Tests` (сервис целиком), `ServiceIntegrationTests` (связь с приложением).
+
+---
+
+# Этап 4: задачи, проекты и заметки отдельным сервисом (подробности: docs/TASKS_SERVICE.md, переход: docs/UPGRADE.md)
+
+- **Новый проект `src/MyApp.Tasks.Api`**: задачи, проекты и разделы, заметки с картинками, поиск, выбор ответственных. Свой процесс (127.0.0.1:5300),
+  своя база `cupboard_tasks`, свои миграции, собственный ключ подписи. Эндпоинты, DTO и лимиты перенесены из MyApp.Web.
+- **MyApp.Web** пересылает `/todos`, `/projects`, `/notes`, `/search`, `/users` сервису задач; `/health/tasks`.
+- **Справочник пользователей по сети:** сервис задач спрашивает у аккаунтов имена, существование и поиск (`/internal/users/{names,exist,search}`).
+  Поиск и проверка существования принимаются только от сервиса задач (граница по схеме входа, не по полю scope); новости получают только имена.
+- **Удаление аккаунта** вызывает сервисы новостей и задач; при недоступности любого аккаунт не удаляется (503).
+- **Общая основа сервисов** (`ServiceHostExtensions`, `ClaimsCurrentUser`, `RemotePurger`): вход, ключи и правила токенов одинаковы у новостей и задач.
+- **`AppDbContext` удалён.** Три контекста: `AccountsDbContext` (миграции в MyApp.Infrastructure), `TasksDbContext` (в MyApp.Tasks.Api),
+  `NewsDbContext` (в MyApp.News.Api). Старую папку миграций `src/MyApp.Infrastructure/Migrations` нужно удалить и создать миграции заново (UPGRADE.md, шаг 3).
+- В токены пользователя добавлен адресат `cupboard-tasks`.
+- **Переход со старой версии:** `docs/UPGRADE.md`, `docs/upgrade/01-create-databases.sql` (три базы и роли), `docs/upgrade/02-copy-data.sh`
+  (перенос данных с автоопределением версии старой базы и сверкой), шаблоны окружения, `publish-tasks.sh`, `docs/deploy/`.
+- Тесты: `tests/MyApp.Tasks.Tests` (сервис целиком; сюда перенесены тесты задач и заметок), тесты связи приложения с сервисами.

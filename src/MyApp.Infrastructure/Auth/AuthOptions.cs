@@ -15,10 +15,11 @@ public sealed class AuthOptions
     /// Для кого токен (claim aud). Сервис принимает токен, только если свой aud есть в списке: MyApp читает cupboard-main,
     /// AiChat читает cupboard-chat. Когда задачи, новости и оплата уйдут в отдельные сервисы, каждому добавится свой aud.
     /// </summary>
-    public string[] Audiences { get; set; } = [MainAudience, "cupboard-chat", NewsAudience];
+    public string[] Audiences { get; set; } = [MainAudience, "cupboard-chat", NewsAudience, TasksAudience];
 
     public const string MainAudience = "cupboard-main";
     public const string NewsAudience = "cupboard-news";
+    public const string TasksAudience = "cupboard-tasks";
 
     /// <summary>Жизнь токена доступа. Короткая: украденный токен недолго опасен, а клиент продлевает его сам.</summary>
     public int AccessTokenMinutes { get; set; } = 15;

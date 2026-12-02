@@ -16,6 +16,10 @@ public static class HealthEndpoints
         });
 
         // новости: источники обновляются (отдельно от ready: сбой ленты не делает приложение «неготовым»)
+        app.MapHealthChecks("/health/tasks", new HealthCheckOptions
+        {
+            Predicate = r => r.Tags.Contains("tasks")
+        });
         app.MapHealthChecks("/health/news", new HealthCheckOptions
         {
             Predicate = r => r.Tags.Contains("news")

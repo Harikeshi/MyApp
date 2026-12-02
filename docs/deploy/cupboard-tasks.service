@@ -1,0 +1,38 @@
+# /etc/systemd/system/cupboard-tasks.service
+# Сервис задач: отдельный процесс под отдельным пользователем и с ограничениями системы.
+# Установка: sudo systemctl daemon-reload && sudo systemctl enable --now cupboard-tasks
+
+[Unit]
+Description=cupboard tasks service
+After=network.target postgresql.service
+
+[Service]
+User=cupboard-tasks
+Group=cupboard-tasks
+WorkingDirectory=/opt/cupboard-tasks/current
+ExecStart=/usr/bin/dotnet /opt/cupboard-tasks/current/MyApp.Tasks.Api.dll
+Restart=on-failure
+RestartSec=5
+
+# настройки и пароли: файл читает только root и этот пользователь (chmod 640, владелец root:cupboard-tasks)
+EnvironmentFile=/etc/cupboard-tasks/env
+
+# Ограничения: сервису не нужно ничего, кроме сети (база и MyApp на localhost).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+LockPersonality=true
+# каталог с ключом только для чтения
+ReadOnlyPaths=/etc/cupboard-tasks
+
+[Install]
+WantedBy=multi-user.target

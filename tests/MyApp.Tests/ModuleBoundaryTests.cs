@@ -24,7 +24,6 @@ public class ModuleBoundaryTests
     private static IModel Accounts() => Model<AccountsDbContext>(o => new AccountsDbContext(o));
     private static IModel Tasks() => Model<TasksDbContext>(o => new TasksDbContext(o));
     private static IModel News() => Model<NewsDbContext>(o => new NewsDbContext(o));
-    private static IModel All() => Model<AppDbContext>(o => new AppDbContext(o));
 
     private static IEnumerable<string> Tables(IModel model) =>
         model.GetEntityTypes().Select(e => $"{e.GetSchema()}.{e.GetTableName()}").Order(StringComparer.Ordinal);
@@ -54,30 +53,24 @@ public class ModuleBoundaryTests
     }
 
     [Fact]
-    public void No_foreign_key_crosses_a_schema()
+    public void No_module_has_a_foreign_key_to_another_modules_table()
     {
-        // Модель AppDbContext описывает всю базу. Если здесь есть ключ из одной схемы в другую, граница модулей нарушена
+        // Модуль задач и модуль новостей хранят id пользователя просто строкой: ключа на таблицу пользователей нет
         // (при переносе модуля в отдельную базу такой ключ нельзя сохранить).
-        var crossing = All().GetEntityTypes()
-            .SelectMany(e => e.GetForeignKeys())
-            .Where(fk => fk.DeclaringEntityType.GetSchema() != fk.PrincipalEntityType.GetSchema())
-            .Select(fk => $"{fk.DeclaringEntityType.GetSchema()}.{fk.DeclaringEntityType.GetTableName()} -> " +
-                          $"{fk.PrincipalEntityType.GetSchema()}.{fk.PrincipalEntityType.GetTableName()}")
-            .ToList();
+        foreach (var model in new[] { Tasks(), News() })
+        {
+            var schemas = model.GetEntityTypes().Select(e => e.GetSchema()).Distinct().ToList();
+            Assert.Single(schemas);
 
-        Assert.Empty(crossing);
-    }
+            var outside = model.GetEntityTypes()
+                .SelectMany(e => e.GetForeignKeys())
+                .Where(fk => fk.PrincipalEntityType.GetSchema() != fk.DeclaringEntityType.GetSchema())
+                .ToList();
+            Assert.Empty(outside);
+        }
 
-    [Fact]
-    public void Migration_model_is_exactly_the_union_of_the_module_models()
-    {
-        // AppDbContext (миграции) и контексты модулей собираются из одних и тех же настроек. Если кто-то добавил таблицу
-        // или колонку в одном месте и забыл в другом, этот тест покажет расхождение.
-        var union = Tables(Accounts()).Concat(Tables(Tasks())).Concat(Tables(News())).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(union, Tables(All()).ToList());
-
-        var unionColumns = Columns(Accounts()).Concat(Columns(Tasks())).Concat(Columns(News())).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(unionColumns, Columns(All()).ToList());
+        // и в самих моделях нет таблицы пользователей
+        Assert.DoesNotContain(Tables(Tasks()).Concat(Tables(News())), t => t.Contains("AspNetUsers"));
     }
 
     [Fact]

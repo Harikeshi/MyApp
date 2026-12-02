@@ -1,0 +1,19 @@
+# Окружение MyApp (шлюз и аккаунты) в НОВОЙ версии. Старые переменные заменяются так:
+#   ConnectionStrings__DefaultConnection  ->  ConnectionStrings__Accounts   (теперь база аккаунтов, пользователь *_app)
+#   News__*, Translation__*               ->  переезжают в /etc/cupboard-news/env (новостям)
+#   (остальное: почта, captcha, DataProtection:KeysPath, Cors/Hosts: остаётся как было)
+ASPNETCORE_ENVIRONMENT=Production
+
+ConnectionStrings__Accounts=Host=localhost;Database=cupboard_accounts;Username=cupboard_accounts_app;Password=<пароль>
+
+# Ключ подписи токенов аккаунтов (ES256). Без него в Production приложение не запустится. См. AUTH.md, раздел 9.
+Auth__KeysDirectory=/etc/myapp/jwt
+
+# Где остальные сервисы. По умолчанию как ниже, менять нужно только если у вас другие порты.
+AiChat__BaseUrl=http://127.0.0.1:5058
+Services__News__BaseUrl=http://127.0.0.1:5200
+Services__Tasks__BaseUrl=http://127.0.0.1:5300
+
+# Рекомендуется (этап 0): задать адрес сайта и включить CSP после проверки
+AllowedHosts=sshch.online
+Security__CspMode=report-only

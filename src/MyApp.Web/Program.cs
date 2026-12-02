@@ -26,10 +26,6 @@ app.WarnAboutInsecureSettings();
 app.MapHealth();
 app.MapAccounts();
 app.MapAuth();
-app.MapTodos();
-app.MapProjects();
-app.MapNotes();
-app.MapSearch();
 app.MapInternal();
 app.MapAiChatProxy();
 

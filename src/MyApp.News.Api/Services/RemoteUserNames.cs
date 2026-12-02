@@ -6,12 +6,6 @@ using MyApp.Infrastructure.Auth;
 
 namespace MyApp.NewsApi.Services;
 
-/// <summary>Где живёт сервис аккаунтов (MyApp.Web). Настройка Services:Accounts:BaseUrl.</summary>
-public sealed class AccountsServiceOptions
-{
-    public string BaseUrl { get; set; } = "http://127.0.0.1:5247";
-}
-
 /// <summary>
 /// Имена авторов комментариев. У сервиса новостей нет доступа к базе аккаунтов, поэтому имена спрашиваются у сервиса
 /// аккаунтов: POST /internal/users/names со СЛУЖЕБНЫМ токеном новостей (подписан ключом, который есть только здесь,

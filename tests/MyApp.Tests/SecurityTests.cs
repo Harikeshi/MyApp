@@ -34,7 +34,7 @@ public class SecurityTests(ApiFactory factory) : IClassFixture<ApiFactory>
     {
         var client = await factory.CreateAuthenticatedClientAsync();
 
-        var response = await client.GetAsync("/todos");
+        var response = await client.GetAsync("/me");
 
         Assert.True(response.Headers.CacheControl?.NoStore);
     }

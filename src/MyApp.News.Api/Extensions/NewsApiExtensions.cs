@@ -2,10 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Options;
 using MyApp.Application;
 using MyApp.Application.Abstractions;
 using MyApp.Infrastructure.Auth;
@@ -24,64 +21,28 @@ public static class NewsApiExtensions
         services.AddValidation();
         services.ConfigureHttpJsonOptions(o =>
             o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
-
-        services.AddHttpContextAccessor();
         services.AddMemoryCache();
-        services.AddScoped<ICurrentUser, NewsCurrentUser>();
 
-        // ---------- новости: прикладной слой, собственная база, опрос лент, переводы ----------
+        // новости: прикладной слой, собственная база, опрос лент, переводы
         services.AddNewsApplication();
         services.AddNewsModule(cfg, env, migrationsAssembly: typeof(Program).Assembly.GetName().Name!);
 
-        // ---------- ключи этого сервиса (для служебных токенов) ----------
-        // Это ОТДЕЛЬНЫЙ ключ, не ключ аккаунтов: сервис новостей подписывает им только свои вызовы (например,
-        // «дай имена пользователей»). Подделать токен аккаунтов этим ключом нельзя.
-        services.AddOptions<AuthOptions>()
-            .Configure(o => o.Issuer = "cupboard-news")        // по умолчанию, если в настройках не задано иначе
-            .BindConfiguration(AuthOptions.SectionName);
-        services.AddSingleton<SigningKeyStore>();
-        services.AddSingleton<ServiceTokenFactory>();
+        // вход и ключи: общие правила всех отдельных сервисов (ServiceHostExtensions). Принимаются только токены,
+        // выданные «для новостей»; собственный ключ сервиса нужен для служебных токенов («дай имена пользователей»).
+        services.AddServiceIdentity(cfg, env, ownIssuer: "cupboard-news", audience: AuthOptions.NewsAudience);
 
-        // ---------- имена авторов комментариев: у сервиса аккаунтов ----------
+        // Служебный адрес удаления данных: только токен аккаунтов с узким правом news:purge.
+        services.AddAuthorization(o => o.AddPolicy("NewsPurge", p => p
+            .RequireAuthenticatedUser()
+            .RequireClaim("token_use", ServiceTokenFactory.TokenUse)
+            .RequireClaim("scope", "news:purge")));
+
+        // имена авторов комментариев: у сервиса аккаунтов
         var accounts = cfg.GetSection("Services:Accounts").Get<AccountsServiceOptions>() ?? new AccountsServiceOptions();
         services.AddHttpClient<IUserNames, RemoteUserNames>(c =>
         {
             c.BaseAddress = new Uri(accounts.BaseUrl.TrimEnd('/') + "/");
             c.Timeout = TimeSpan.FromSeconds(5);        // лента не должна зависать из-за аккаунтов
-        });
-
-        // ---------- вход: токены выдаёт сервис аккаунтов ----------
-        var metadata = cfg["Trust:Accounts:MetadataAddress"];
-        if (string.IsNullOrWhiteSpace(metadata))
-        {
-            // Закрыто по умолчанию: без адреса ключей сервис не запускается, а не принимает любые токены.
-            if (!env.IsEnvironment("Testing"))
-                throw new InvalidOperationException(
-                    "Не задан Trust:Accounts:MetadataAddress: адрес /.well-known/openid-configuration сервиса аккаунтов (MyApp.Web), " +
-                    "например Trust__Accounts__MetadataAddress=http://127.0.0.1:5247/.well-known/openid-configuration");
-            metadata = "http://localhost/.well-known/openid-configuration";
-        }
-
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddTrustedJwt(
-                JwtBearerDefaults.AuthenticationScheme,
-                issuer: cfg["Trust:Accounts:Issuer"] ?? "cupboard-accounts",
-                audience: AuthOptions.NewsAudience,           // принимаются только токены, выданные «для новостей»
-                metadataAddress: metadata);
-
-        services.AddAuthorization(o =>
-        {
-            // Обычные адреса: нужен токен ПОЛЬЗОВАТЕЛЯ. В нём всегда есть sid (id сессии); в служебном токене sid нет.
-            o.DefaultPolicy = new AuthorizationPolicyBuilder()
-                .RequireAuthenticatedUser()
-                .RequireAssertion(ctx => HasSession(ctx.User) && !ctx.User.HasClaim("token_use", ServiceTokenFactory.TokenUse))
-                .Build();
-
-            // Служебный адрес удаления данных: только токен аккаунтов с узким правом news:purge.
-            o.AddPolicy("NewsPurge", p => p
-                .RequireAuthenticatedUser()
-                .RequireClaim("token_use", ServiceTokenFactory.TokenUse)
-                .RequireClaim("scope", "news:purge"));
         });
 
         services.AddNewsRateLimiting();
@@ -93,9 +54,6 @@ public static class NewsApiExtensions
 
         return services;
     }
-
-    internal static bool HasSession(ClaimsPrincipal user) =>
-        user.HasClaim(c => c.Type == "sid" || c.Type == ClaimTypes.Sid);
 
     private static IServiceCollection AddNewsRateLimiting(this IServiceCollection services) =>
         services.AddRateLimiter(o =>
@@ -151,23 +109,7 @@ public static class NewsApiExtensions
         app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = r => r.Tags.Contains("ready") });
         app.MapHealthChecks("/health/news", new HealthCheckOptions { Predicate = r => r.Tags.Contains("news") });
 
-        // Открытые ключи ЭТОГО сервиса: по ним сервис аккаунтов проверяет его служебные токены. Публичные данные.
-        app.MapGet("/.well-known/openid-configuration", (HttpContext http, IOptions<AuthOptions> options) =>
-        {
-            http.Response.Headers.CacheControl = "public, max-age=300";
-            return Results.Json(new
-            {
-                issuer = options.Value.Issuer,
-                jwks_uri = $"{http.Request.Scheme}://{http.Request.Host}/.well-known/jwks.json",
-                id_token_signing_alg_values_supported = new[] { "ES256" }
-            });
-        });
-        app.MapGet("/.well-known/jwks.json", (HttpContext http, SigningKeyStore keys) =>
-        {
-            http.Response.Headers.CacheControl = "public, max-age=300";
-            return Results.Json(new { keys = keys.Jwks });
-        });
-
+        app.MapServiceKeys();      // открытые ключи этого сервиса
         app.MapNews();
         app.MapInternal();
         return app;
