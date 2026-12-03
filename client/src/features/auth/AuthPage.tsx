@@ -29,7 +29,9 @@ export default function AuthPage() {
     setMsg(null);
   };
 
-  const canSubmit = !busy && email.trim() !== "" && (mode === "forgot" || password !== "");
+  // Кнопка активна всегда, кроме отправки: автозаполнение в мобильном Safari не всегда сообщает странице о новом
+  // значении полей, и кнопка, зависящая от них, оставалась бы серой. Пустые поля проверяются при отправке.
+  const canSubmit = !busy;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -37,8 +39,21 @@ export default function AuthPage() {
 
     const mail = email.trim();
     const name = displayName.trim();
+    if (mail === "" || (mode !== "forgot" && password === "")) {
+      setMsg(err(mode === "forgot" ? "Введите почту" : "Введите почту и пароль"));
+      return;
+    }
     if (mode === "register" && name.length < 2) {
       setMsg(err("Введите имя пользователя (от 2 до 30 символов)"));
+      return;
+    }
+
+    if (captcha.status === "error") {
+      setMsg(err("Проверка captcha не загрузилась. Нажмите «Повторить» под ней."));
+      return;
+    }
+    if (captcha.token() === "") {
+      setMsg(err("Сначала пройдите проверку captcha (галочка выше)."));
       return;
     }
 
@@ -106,6 +121,15 @@ export default function AuthPage() {
         )}
 
         <div ref={captcha.containerRef} />
+        {captcha.status === "loading" && <p className="muted captcha-note">Загружается проверка captcha…</p>}
+        {captcha.status === "error" && (
+          <p className="error captcha-note">
+            Проверка captcha не загрузилась (блокировщик рекламы, VPN или режим экономии трафика мешают Cloudflare).{" "}
+            <button type="button" className="link" onClick={captcha.retry}>
+              Повторить
+            </button>
+          </p>
+        )}
 
         {msg && (
           <p className={msg.ok ? "success" : "error"} role="status">

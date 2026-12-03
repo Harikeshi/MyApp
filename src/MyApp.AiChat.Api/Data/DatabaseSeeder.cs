@@ -23,8 +23,8 @@ public static class DatabaseSeeder
             { 
                 Id = Guid.NewGuid(),
                 ProviderId = 1,
-                Code = "claude-sonnet-4",
-                DisplayName = "Claude Sonnet 4",
+                Code = "claude-sonnet-5-5",
+                DisplayName = "Claude Sonnet 5.5",
                 SupportsVision = true,
                 SupportsFiles = true,
                 IsActive = true

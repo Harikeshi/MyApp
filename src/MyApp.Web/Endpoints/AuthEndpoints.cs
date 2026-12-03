@@ -29,8 +29,8 @@ public static class AuthEndpoints
 
         // captcha проверяет тот же CaptchaFilter: адрес /auth/login в его списке защищённых (по окончанию «/login»)
         auth.MapPost("/login", Login).AddEndpointFilter<CaptchaFilter>();
-        auth.MapPost("/refresh", Refresh);
-        auth.MapPost("/logout", Logout);
+        auth.MapPost("/refresh", Refresh).RequireRateLimiting("refresh");   // вместо строгого лимита «auth» группы
+        auth.MapPost("/logout", Logout).RequireRateLimiting("refresh");
 
         // Открытые ключи для сервисов, проверяющих токены (AiChat). Это публичные данные: подписывать по ним нельзя.
         app.MapGet("/.well-known/openid-configuration", (HttpContext http, IOptions<AuthOptions> options) =>

@@ -53,10 +53,13 @@ public sealed class ClaudeProvider(HttpClient httpClient, IOptions<ClaudeSetting
     public async Task<LlmResponse> SendAsync(LlmRequest request, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(_settings.ApiKey))
-            throw new InvalidOperationException("Не задан API-ключ Pydantic AI Gateway.");
+            throw new InvalidOperationException("Не задан API-ключ Claude (Claude__ApiKey).");
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, _settings.BaseUrl);
-        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _settings.ApiKey);
+        if (_settings.UseBearerAuth)
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _settings.ApiKey);
+        else
+            httpRequest.Headers.Add("x-api-key", _settings.ApiKey);
         httpRequest.Headers.Add("anthropic-version", _settings.AnthropicVersion);
 
         var body = new ClaudeRequest

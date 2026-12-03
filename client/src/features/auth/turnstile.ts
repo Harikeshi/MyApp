@@ -1,6 +1,16 @@
 // Cloudflare Turnstile: скрипт подгружается один раз, когда впервые понадобилась форма входа.
+export interface TurnstileOptions {
+  sitekey: string;
+  /** flexible: виджет занимает ширину контейнера (обычные 300px не влезают в карточку на узком телефоне). */
+  size?: "normal" | "flexible" | "compact";
+  callback?: (token: string) => void;
+  "error-callback"?: (code: string) => void;
+  "expired-callback"?: () => void;
+  "timeout-callback"?: () => void;
+}
+
 interface TurnstileApi {
-  render(container: HTMLElement, options: { sitekey: string }): string;
+  render(container: HTMLElement, options: TurnstileOptions): string;
   getResponse(widgetId: string): string | undefined;
   reset(widgetId: string): void;
   remove(widgetId: string): void;

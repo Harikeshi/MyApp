@@ -100,6 +100,24 @@ public static class ServiceCollectionExtensions
                     });
             });
 
+            // Обновление сессии (/auth/refresh) и выход идут по cookie, а не по паролю, подбирать тут нечего. Лимит «auth»
+            // (10 в минуту на IP) для них слишком тесен: за одним IP мобильного оператора сидят многие, и обновление
+            // токена отвечало 429, которое клиент показывал как «Нет связи с сервером».
+            o.AddPolicy("refresh", http =>
+            {
+                var limit = http.RequestServices.GetRequiredService<IConfiguration>()
+                    .GetValue("RateLimit:RefreshPerMinute", 120);
+
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    "refresh:" + (http.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limit,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    });
+            });
+
             // Пересылка в сервисы (чаты, задачи, новости): лимит на пользователя, без входа на IP.
             // Более точные лимиты (картинки, поиск) у самих сервисов.
             o.AddPolicy("api", http => PerUser(http, "RateLimit:ApiPerMinute", 300));

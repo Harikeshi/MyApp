@@ -47,7 +47,7 @@ public static class AiChatApiExtensions
             .RequireClaim("token_use", ServiceTokenFactory.TokenUse)
             .RequireClaim("scope", "chats:purge")));
 
-        // ---------- модель (Claude через шлюз) ----------
+        // ---------- модель (Claude API) ----------
         services.AddOptions<ClaudeSettings>().BindConfiguration(ClaudeSettings.SectionName);
         services.AddHttpClient<ILlmProvider, ClaudeProvider>((sp, http) =>
         {

@@ -53,12 +53,24 @@ export function refreshSession(): Promise<RefreshResult> {
   return refreshing;
 }
 
+// Без таймаута зависший запрос (слабая мобильная сеть, «полуживое» соединение) оставляет страницу пустой навсегда.
+const REFRESH_TIMEOUT_MS = 12_000;
+
 async function doRefresh(): Promise<RefreshResult> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REFRESH_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch("/auth/refresh", { method: "POST", headers: CSRF_HEADER, credentials: "same-origin" });
+    res = await fetch("/auth/refresh", {
+      method: "POST",
+      headers: CSRF_HEADER,
+      credentials: "same-origin",
+      signal: abort.signal,
+    });
   } catch {
     return "offline";
+  } finally {
+    clearTimeout(timer);
   }
 
   if (res.status === 401 || res.status === 403) return "denied";

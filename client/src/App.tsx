@@ -7,7 +7,13 @@ export default function App() {
   const { status, resetParams } = useAuth();
 
   if (resetParams) return <ResetPassword />;     // ссылка из письма: сначала новый пароль
-  if (status === "loading") return null;         // проверяем сохранённую сессию
+  if (status === "loading") {                     // проверяем сохранённую сессию
+    return (
+      <div className="boot" role="status" aria-label="Загрузка">
+        <div className="boot-spin" />
+      </div>
+    );
+  }
   if (status === "anon") return <AuthPage />;
 
   // выход размонтирует Layout вместе с данными прошлого пользователя
