@@ -22,6 +22,20 @@ const TABS: { id: Exclude<Tab, "settings">; label: string }[] = [
   { id: "news", label: "Новости" },
 ];
 
+const TAB_KEY = "app.tab";
+const TAB_IDS: readonly string[] = ["todos", "user", "notes", "stats", "chats", "news", "settings"];
+
+/** Вкладка, открытая до обновления страницы (по умолчанию «Задачи»). */
+function savedTab(): Tab {
+  try {
+    const value = localStorage.getItem(TAB_KEY);
+    if (value && TAB_IDS.includes(value)) return value as Tab;
+  } catch {
+    /* хранилище недоступно (приватный режим): начинаем с «Задач» */
+  }
+  return "todos";
+}
+
 const LABELS: Record<Tab, string> = { todos: "Задачи", user: "Пользователь", notes: "Заметки", stats: "Статистика", chats: "Чаты", news: "Новости", settings: "Настройки" };
 
 /** Две первые буквы имени (если имени нет — почты): «Иван» -> «ИВ». */
@@ -58,7 +72,7 @@ function UserChip({ name, email, active, onOpen }: { name?: string; email?: stri
  */
 export default function Layout() {
   const { user, logout } = useAuth();
-  const [tab, setTab] = useState<Tab>("todos");
+  const [tab, setTab] = useState<Tab>(savedTab);
   const [menuOpen, setMenuOpen] = useState(false);
 
   // переход из поиска: вкладка получает «фокус» (nonce нужен, чтобы тот же результат сработал снова)
@@ -92,6 +106,15 @@ export default function Layout() {
     setTab(next);
     setMenuOpen(false);
   };
+
+  // запоминаем вкладку, чтобы после обновления страницы остаться на ней
+  useEffect(() => {
+    try {
+      localStorage.setItem(TAB_KEY, tab);
+    } catch {
+      /* не страшно: просто не запомнится */
+    }
+  }, [tab]);
 
   // Escape закрывает меню
   useEffect(() => {
