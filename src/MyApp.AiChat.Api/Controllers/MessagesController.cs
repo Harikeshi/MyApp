@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using MyApp.AiChatApi.Data;
 using MyApp.AiChatApi.Dtos;
 using MyApp.AiChatApi.Entities;
@@ -22,6 +23,7 @@ public sealed class MessagesController(
     IOptions<StorageSettings> storageOptions,
     IAttachmentStorage storage,
     LlmContentBuilder contentBuilder,
+    GenerationTracker tracker,
     ILogger<MessagesController> log) : ControllerBase
 {
     private readonly ClaudeSettings _claudeSettings = claudeOptions.Value;
@@ -50,10 +52,19 @@ public sealed class MessagesController(
                     .ToList(),
                 message.InputTokens,
                 message.OutputTokens,
-                message.EditedAt))
+                message.EditedAt,
+                message.IsTruncated))
             .ToListAsync(cancellationToken);
         return Ok(messages);
     }
+
+    /// <summary>
+    /// Что сейчас происходит в чате: идёт ли ответ модели, сколько он уже длится, сколько токенов получено,
+    /// какой файл пишется. Браузер опрашивает этот адрес раз в секунду-две, пока ждёт ответ.
+    /// </summary>
+    [HttpGet("status")]
+    public IActionResult Status(Guid chatId) =>
+        Ok(tracker.Snapshot(chatId, User.GetUserId()) ?? GenerationSnapshot.Idle);
 
     /// <summary>Меняет текст сообщения (пользователя или ассистента). Файлы сообщения не меняются.</summary>
     [HttpPut("{messageId:guid}")]
@@ -81,9 +92,7 @@ public sealed class MessagesController(
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return Ok(new ChatMessageDto(
-            message.Id, message.Role, message.Content ?? string.Empty, message.CreatedAt,
-            ToDtos(message.Attachments), message.InputTokens, message.OutputTokens, message.EditedAt));
+        return Ok(ToMessageDto(message));
     }
 
     /// <summary>Удаляет одно сообщение вместе с его файлами. Остальная переписка остаётся.</summary>
@@ -175,14 +184,16 @@ public sealed class MessagesController(
             return NotFound(new { error = "Чат не найден." });
         }
 
-        if (!chat.Model.IsActive)
+        if (ModelProblem(chat) is { } modelProblem)
         {
-            return BadRequest(new { error = "Выбранная модель отключена." });
+            return modelProblem;
         }
 
-        if (!string.Equals(chat.Model.Provider.Code, llmProvider.ProviderCode, StringComparison.OrdinalIgnoreCase))
+        // Один ответ за раз: повторная отправка, пока модель ещё пишет, не запускает вторую платную генерацию.
+        using var generation = tracker.TryBegin(chatId, userId);
+        if (generation is null)
         {
-            return BadRequest(new { error = $"Провайдер '{chat.Model.Provider.Code}' " + "пока не подключён." });
+            return Conflict(new { error = "Ассистент ещё отвечает в этом чате. Дождитесь ответа." });
         }
 
         var now = DateTime.UtcNow;
@@ -211,33 +222,15 @@ public sealed class MessagesController(
         chat.UpdatedAt = now;
         await db.SaveChangesAsync(cancellationToken);
 
-        try
+        // Дальше работаем без привязки к соединению браузера: если оно оборвётся (прокси, мобильная сеть, закрытая
+        // вкладка), ответ всё равно будет получен и сохранён, а не потеряется вместе с оплаченными токенами.
+        var work = CancellationToken.None;
+
+        return await GuardProviderAsync(chatId, async () =>
         {
-            var historyMessages = await db.Messages.AsNoTracking().Include(message => message.Attachments)
-                .Where(message => message.ChatId == chat.Id)
-                .OrderBy(message => message.CreatedAt).ThenBy(message => message.Id)
-                .ToListAsync(cancellationToken);
+            var llmRequest = await BuildRequestAsync(chat, continuationPrompt: null, generation, work);
+            var llmResponse = await llmProvider.SendAsync(llmRequest, work);
 
-            // API требует, чтобы переписка начиналась с сообщения пользователя: если первое сообщение удалили,
-            // ответы ассистента в начале отбрасываем (в самом чате они остаются)
-            var firstUser = historyMessages.FindIndex(message => message.Role == "user");
-            if (firstUser > 0)
-            {
-                historyMessages = historyMessages.Skip(firstUser).ToList();
-            }
-
-            var history = new List<LlmMessage>(historyMessages.Count);
-            foreach (var message in historyMessages)
-            {
-                history.Add(new LlmMessage(
-                    message.Role,
-                    await contentBuilder.BuildAsync(message, chat.Model, cancellationToken)));
-            }
-
-            var llmRequest = new LlmRequest(chat.Model.Code, _claudeSettings.MaxTokens, history, AllowFileOutput: true);
-            var llmResponse = await llmProvider.SendAsync(llmRequest, cancellationToken);
-
-            var generated = llmResponse.Files ?? [];
             var assistantNow = DateTime.UtcNow;
             // шлюз мог не вернуть usage: тогда токены неизвестны (null), а не «0», чтобы статистика не считала пустые запросы
             var hasUsage = llmResponse.InputTokens > 0 || llmResponse.OutputTokens > 0;
@@ -246,40 +239,23 @@ public sealed class MessagesController(
                 Id = Guid.NewGuid(),
                 ChatId = chat.Id,
                 Role = "assistant",
-                Content = string.IsNullOrWhiteSpace(llmResponse.Content)
-                    ? $"Создано файлов: {generated.Count}."
-                    : llmResponse.Content,
+                Content = AssistantText(llmResponse),
                 CreatedAt = assistantNow,
                 InputTokens = hasUsage ? llmResponse.InputTokens : null,
-                OutputTokens = hasUsage ? llmResponse.OutputTokens : null
+                OutputTokens = hasUsage ? llmResponse.OutputTokens : null,
+                IsTruncated = llmResponse.Truncated
             };
 
-            foreach (var file in generated.Take(_storageSettings.MaxGeneratedFiles))
+            var saved = await SaveGeneratedFilesAsync(
+                assistantMessage.Id, chat.Id, llmResponse.Files ?? [], [], assistantNow, work);
+            foreach (var attachment in saved.Added)
             {
-                // Путь приходит от модели — считаем его недоверенным.
-                var relativePath = PathSanitizer.NormalizeRelative(file.Path);
-                if (relativePath is null) continue;
-
-                var bytes = Encoding.UTF8.GetBytes(file.Content);
-                if (bytes.Length == 0 || bytes.Length > _storageSettings.MaxFileBytes) continue;
-
-                var attachmentId = Guid.NewGuid();
-                var storagePath = await storage.SaveAsync(chat.Id, attachmentId, bytes, cancellationToken);
-                assistantMessage.Attachments.Add(new MessageAttachment
-                {
-                    Id = attachmentId,
-                    MessageId = assistantMessage.Id,
-                    FileName = relativePath,
-                    ContentType = "text/plain; charset=utf-8",
-                    FileSize = bytes.Length,
-                    StoragePath = storagePath,
-                    CreatedAt = assistantNow
-                });
+                assistantMessage.Attachments.Add(attachment);
             }
 
             db.Messages.Add(assistantMessage);
             chat.UpdatedAt = assistantNow;
-            await db.SaveChangesAsync(cancellationToken);
+            await db.SaveChangesAsync(work);
 
             return Ok(new
             {
@@ -291,33 +267,321 @@ public sealed class MessagesController(
                 assistantMessage = new
                 {
                     assistantMessage.Id, assistantMessage.Role, assistantMessage.Content, assistantMessage.CreatedAt,
-                    assistantMessage.InputTokens, assistantMessage.OutputTokens,
+                    assistantMessage.InputTokens, assistantMessage.OutputTokens, assistantMessage.IsTruncated,
                     attachments = ToDtos(assistantMessage.Attachments)
                 },
                 usage = new { llmResponse.InputTokens, llmResponse.OutputTokens }
             });
+        }, userMessageSaved: true, work);
+    }
+
+    /// <summary>Что просим у модели, когда её ответ оборвался по лимиту длины.</summary>
+    private const string ContinuePrompt =
+        "Твой предыдущий ответ оборвался из-за лимита длины. Продолжи его ровно с того места, где он закончился: " +
+        "не повторяй уже написанное, не добавляй вступлений и слов о продолжении. Если оборвалось на середине слова " +
+        "или предложения, начни с недостающей части. Если был открыт блок кода, продолжай внутри него, не открывай новый. " +
+        "Файлы, которые уже созданы и показаны выше, повторно не отправляй; недостающие создай через create_files, " +
+        "по одному файлу умеренного размера, чтобы снова не упереться в лимит.";
+
+    private static string BuildContinuePrompt(IReadOnlyCollection<string> incompleteFiles) =>
+        incompleteFiles.Count == 0
+            ? ContinuePrompt
+            : ContinuePrompt + " Оборван файл: " + string.Join(", ", incompleteFiles.Select(name => $"«{name}»")) +
+              ". Допиши его через create_files с append=true: тот же path, в content только недостающее продолжение, " +
+              "начиная ровно с места обрыва (не с начала файла).";
+
+    /// <summary>
+    /// Продолжает ответ ассистента, оборванный по лимиту длины. Продолжение дописывается в то же сообщение
+    /// (текст и новые файлы), токены суммируются. Продолжить можно только последнее сообщение чата.
+    /// </summary>
+    [HttpPost("{messageId:guid}/continue")]
+    public async Task<IActionResult> Continue(Guid chatId, Guid messageId, CancellationToken cancellationToken)
+    {
+        var userId = User.GetUserId();
+        var chat = await db.Chats.Include(c => c.Model).ThenInclude(model => model.Provider)
+            .FirstOrDefaultAsync(c => c.Id == chatId && c.UserId == userId, cancellationToken);
+        if (chat is null)
+        {
+            return NotFound(new { error = "Чат не найден." });
+        }
+
+        var message = await db.Messages.Include(m => m.Attachments)
+            .FirstOrDefaultAsync(m => m.Id == messageId && m.ChatId == chatId, cancellationToken);
+        if (message is null)
+        {
+            return NotFound(new { error = "Сообщение не найдено." });
+        }
+
+        if (message.Role != "assistant" || !message.IsTruncated)
+        {
+            return Conflict(new { error = "Этот ответ не оборван." });
+        }
+
+        // тот же порядок, что и у истории: по времени, затем по id
+        var lastId = await db.Messages.AsNoTracking().Where(m => m.ChatId == chatId)
+            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
+            .Select(m => m.Id).FirstAsync(cancellationToken);
+        if (lastId != messageId)
+        {
+            return Conflict(new { error = "Продолжить можно только последний ответ в чате." });
+        }
+
+        if (ModelProblem(chat) is { } modelProblem)
+        {
+            return modelProblem;
+        }
+
+        using var generation = tracker.TryBegin(chatId, userId);
+        if (generation is null)
+        {
+            return Conflict(new { error = "Ассистент ещё отвечает в этом чате. Дождитесь ответа." });
+        }
+
+        var work = CancellationToken.None;   // см. ProcessAsync: ответ не должен теряться вместе с соединением
+        var incompleteFiles = message.Attachments
+            .Where(a => AttachmentKinds.IsIncomplete(a.ContentType)).Select(a => a.FileName).ToList();
+
+        return await GuardProviderAsync(chatId, async () =>
+        {
+            var llmRequest = await BuildRequestAsync(chat, BuildContinuePrompt(incompleteFiles), generation, work);
+            var llmResponse = await llmProvider.SendAsync(llmRequest, work);
+
+            var now = DateTime.UtcNow;
+            message.Content = JoinContinuation(RealText(message.Content), llmResponse.Content);
+            message.IsTruncated = llmResponse.Truncated;
+            if (llmResponse.InputTokens > 0 || llmResponse.OutputTokens > 0)
+            {
+                message.InputTokens = (message.InputTokens ?? 0) + llmResponse.InputTokens;
+                message.OutputTokens = (message.OutputTokens ?? 0) + llmResponse.OutputTokens;
+            }
+
+            var saved = await SaveGeneratedFilesAsync(
+                message.Id, chat.Id, llmResponse.Files ?? [], message.Attachments.ToList(), now, work);
+
+            // Add явно: у вложений ключ задан заранее, и без Add EF принял бы их за уже существующие (UPDATE вместо INSERT)
+            foreach (var attachment in saved.Added)
+            {
+                db.MessageAttachments.Add(attachment);
+                message.Attachments.Add(attachment);
+            }
+
+            // оборванный файл заменён дописанным (или созданным заново): старая запись и файл на диске не нужны
+            foreach (var old in saved.Replaced)
+            {
+                message.Attachments.Remove(old);
+                db.MessageAttachments.Remove(old);
+            }
+
+            chat.UpdatedAt = now;
+            await db.SaveChangesAsync(work);
+
+            foreach (var old in saved.Replaced)
+            {
+                try
+                {
+                    storage.DeleteFile(old.StoragePath);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    log.LogWarning(exception, "Не удалось удалить старый файл {Path} сообщения {MessageId}", old.StoragePath, message.Id);
+                }
+            }
+
+            return Ok(ToMessageDto(message));
+        }, userMessageSaved: false, work);
+    }
+
+    /// <summary>Переписка чата для модели (+ необязательная служебная просьба в конце, в базе она не хранится).</summary>
+    private async Task<LlmRequest> BuildRequestAsync(
+        Chat chat, string? continuationPrompt, IProgress<LlmProgress>? progress, CancellationToken cancellationToken)
+    {
+        var historyMessages = await db.Messages.AsNoTracking().Include(message => message.Attachments)
+            .Where(message => message.ChatId == chat.Id)
+            .OrderBy(message => message.CreatedAt).ThenBy(message => message.Id)
+            .ToListAsync(cancellationToken);
+
+        // API требует, чтобы переписка начиналась с сообщения пользователя: если первое сообщение удалили,
+        // ответы ассистента в начале отбрасываем (в самом чате они остаются)
+        var firstUser = historyMessages.FindIndex(message => message.Role == "user");
+        if (firstUser > 0)
+        {
+            historyMessages = historyMessages.Skip(firstUser).ToList();
+        }
+
+        // Старые версии файлов ассистента (тот же путь создан заново в более новом ответе) в запрос не берём:
+        // они только раздувают контекст, а каждый токен контекста оплачивается при каждом сообщении.
+        var staleFiles = new HashSet<Guid>();
+        var newerPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var assistant in Enumerable.Reverse(historyMessages).Where(m => m.Role == "assistant"))
+        {
+            foreach (var attachment in assistant.Attachments.Where(a => newerPaths.Contains(a.FileName)))
+                staleFiles.Add(attachment.Id);
+            foreach (var attachment in assistant.Attachments)
+                newerPaths.Add(attachment.FileName);
+        }
+
+        var history = new List<LlmMessage>(historyMessages.Count + 1);
+        foreach (var message in historyMessages)
+        {
+            history.Add(new LlmMessage(
+                message.Role,
+                await contentBuilder.BuildAsync(message, chat.Model, cancellationToken, staleFiles)));
+        }
+
+        if (continuationPrompt is not null)
+        {
+            history.Add(new LlmMessage("user", [new LlmTextPart(continuationPrompt)]));
+        }
+
+        return new LlmRequest(chat.Model.Code, _claudeSettings.MaxTokens, history, AllowFileOutput: true, Progress: progress);
+    }
+
+    private sealed record SavedFiles(List<MessageAttachment> Added, List<MessageAttachment> Replaced);
+
+    private sealed record PendingFile(string Path, string Content, bool Append, bool Incomplete);
+
+    /// <summary>
+    /// Сохраняет файлы, которые вернула модель (пути от модели считаются недоверенными). Файл с append=true дописывается
+    /// в конец уже созданного файла того же сообщения (<paramref name="current"/>): так продолжается оборванный файл.
+    /// Оборванный файл, созданный заново целиком, тоже заменяет старый. Replaced — записи, которые нужно удалить.
+    /// </summary>
+    private async Task<SavedFiles> SaveGeneratedFilesAsync(
+        Guid messageId, Guid chatId, IReadOnlyList<LlmGeneratedFile> generated,
+        IReadOnlyCollection<MessageAttachment> current, DateTime createdAt, CancellationToken cancellationToken)
+    {
+        var added = new List<MessageAttachment>();
+        var replaced = new List<MessageAttachment>();
+
+        // внутри одного ответа «дописать» склеивается с файлом, который уже был в этом же ответе
+        var pending = new List<PendingFile>();
+        foreach (var file in generated)
+        {
+            var relativePath = PathSanitizer.NormalizeRelative(file.Path);
+            if (relativePath is null) continue;
+
+            var sameResponse = file.Append ? pending.FindIndex(p => p.Path == relativePath) : -1;
+            if (sameResponse >= 0)
+                pending[sameResponse] = pending[sameResponse] with
+                {
+                    Content = pending[sameResponse].Content + file.Content,
+                    Incomplete = file.Incomplete
+                };
+            else
+                pending.Add(new PendingFile(relativePath, file.Content, file.Append, file.Incomplete));
+        }
+
+        foreach (var file in pending.Take(_storageSettings.MaxGeneratedFiles))
+        {
+            var text = file.Content;
+            var previous = current.FirstOrDefault(a =>
+                a.FileName == file.Path && !replaced.Contains(a) &&
+                (file.Append || AttachmentKinds.IsIncomplete(a.ContentType)));
+
+            if (previous is not null && file.Append)
+            {
+                var oldBytes = await storage.ReadAllBytesAsync(previous.StoragePath, cancellationToken);
+                text = Encoding.UTF8.GetString(oldBytes) + text;
+            }
+
+            var bytes = Encoding.UTF8.GetBytes(text);
+            if (bytes.Length == 0 || bytes.Length > _storageSettings.MaxFileBytes) continue;
+
+            var attachmentId = Guid.NewGuid();
+            var storagePath = await storage.SaveAsync(chatId, attachmentId, bytes, cancellationToken);
+            added.Add(new MessageAttachment
+            {
+                Id = attachmentId,
+                MessageId = messageId,
+                FileName = file.Path,
+                ContentType = file.Incomplete ? AttachmentKinds.IncompleteText : AttachmentKinds.Text,
+                FileSize = bytes.Length,
+                StoragePath = storagePath,
+                CreatedAt = createdAt
+            });
+
+            if (previous is not null) replaced.Add(previous);
+        }
+
+        return new SavedFiles(added, replaced);
+    }
+
+    private IActionResult? ModelProblem(Chat chat)
+    {
+        if (!chat.Model.IsActive)
+        {
+            return BadRequest(new { error = "Выбранная модель отключена." });
+        }
+
+        if (!string.Equals(chat.Model.Provider.Code, llmProvider.ProviderCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new { error = $"Провайдер '{chat.Model.Provider.Code}' " + "пока не подключён." });
+        }
+
+        return null;
+    }
+
+    /// <summary>Единая обработка сбоев модели: подробности только в журнале, браузеру — короткая причина.</summary>
+    private async Task<IActionResult> GuardProviderAsync(
+        Guid chatId, Func<Task<IActionResult>> action, bool userMessageSaved, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await action();
         }
         catch (HttpRequestException exception)
         {
             // Текст ошибки провайдера (в нём бывает ответ шлюза целиком) пишется в журнал, а не отдаётся браузеру.
             log.LogError(exception, "Ошибка AI-провайдера в чате {ChatId}", chatId);
             return StatusCode(StatusCodes.Status502BadGateway,
-                new { error = "Ошибка при обращении к AI-провайдеру.", userMessageSaved = true });
+                new { error = "Ошибка при обращении к AI-провайдеру.", userMessageSaved });
         }
         catch (TaskCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             // сработал таймаут HttpClient (10 минут), а не отмена запроса пользователем
             log.LogError(exception, "AI-провайдер не ответил вовремя в чате {ChatId}", chatId);
             return StatusCode(StatusCodes.Status504GatewayTimeout,
-                new { error = "AI-провайдер не ответил вовремя.", userMessageSaved = true });
+                new { error = "AI-провайдер не ответил вовремя.", userMessageSaved });
         }
         catch (InvalidOperationException exception)
         {
             log.LogError(exception, "Не удалось получить ответ модели в чате {ChatId}", chatId);
             return StatusCode(StatusCodes.Status500InternalServerError,
-                new { error = exception.Message, userMessageSaved = true });
+                new { error = exception.Message, userMessageSaved });
         }
     }
+
+    // «Создано файлов: N.» подставляется, когда модель вернула только файлы; это не текст ответа
+    private static readonly Regex FilesPlaceholder = new(@"^Создано файлов: \d+\.$", RegexOptions.Compiled);
+
+    private static string RealText(string? content) =>
+        content is null || FilesPlaceholder.IsMatch(content.Trim()) ? string.Empty : content;
+
+    private static string AssistantText(LlmResponse response)
+    {
+        if (!string.IsNullOrWhiteSpace(response.Content)) return response.Content;
+        var files = response.Files?.Count ?? 0;
+        // оборванный ответ без текста остаётся пустым: продолжение допишется в это же сообщение
+        return files > 0 ? $"Создано файлов: {files}." : string.Empty;
+    }
+
+    /// <summary>
+    /// Склеивает оборванный текст с продолжением. На середине слова или строки дописываем встык; если оборвалось
+    /// сразу после конца предложения или строки кода, ставим перевод строки (в Markdown одиночный перевод — это пробел).
+    /// </summary>
+    internal static string JoinContinuation(string previous, string? next)
+    {
+        next ??= string.Empty;
+        if (previous.Length == 0) return next;
+        if (next.Length == 0) return previous;
+
+        var lastChar = previous[^1];
+        var needsBreak = !char.IsWhiteSpace(lastChar) && !char.IsWhiteSpace(next[0]) && ".!?:;{}".Contains(lastChar);
+        return needsBreak ? previous + "\n" + next : previous + next;
+    }
+
+    private static ChatMessageDto ToMessageDto(Message message) => new(
+        message.Id, message.Role, message.Content ?? string.Empty, message.CreatedAt,
+        ToDtos(message.Attachments), message.InputTokens, message.OutputTokens, message.EditedAt, message.IsTruncated);
 
     private static AttachmentDto[] ToDtos(IEnumerable<MessageAttachment> attachments) =>
         attachments

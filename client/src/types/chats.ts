@@ -35,7 +35,25 @@ export interface ChatMessage {
   outputTokens?: number | null;
   /** Когда текст сообщения правили; нет/null — не менялось. */
   editedAt?: string | null;
+  /** Ответ оборвался по лимиту длины: его можно продолжить (POST .../messages/{id}/continue). */
+  isTruncated?: boolean;
 }
+
+/** Что сейчас делает сервер в чате (GET /api/chats/{id}/messages/status). */
+export interface GenerationStatus {
+  busy: boolean;
+  /** idle — ничего не идёт; waiting — модель читает запрос; text — пишет текст; file — пишет файл. */
+  phase: "idle" | "waiting" | "text" | "file";
+  elapsedSeconds: number;
+  /** Приблизительно, по длине полученного текста. */
+  outputTokens: number;
+  currentFile: string | null;
+  filesDone: number;
+  startedAt: string | null;
+}
+
+/** Файл оборван лимитом длины (сервер помечает его в contentType). */
+export const isIncomplete = (a: Attachment): boolean => (a.contentType ?? "").includes("incomplete=1");
 
 /** Ответ POST /api/chats/{id}/messages: сохранённое сообщение пользователя и ответ модели. */
 export interface SendMessageResult {

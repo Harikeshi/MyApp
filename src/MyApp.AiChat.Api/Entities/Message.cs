@@ -11,6 +11,8 @@ public class Message
     public int? InputTokens { get; set; }
     /// <summary>Токены самого ответа модели.</summary>
     public int? OutputTokens { get; set; }
+    /// <summary>Ответ оборвался по лимиту длины (stop_reason = max_tokens): его можно продолжить кнопкой «Продолжить».</summary>
+    public bool IsTruncated { get; set; }
     /// <summary>Когда текст сообщения правили. null — не менялось.</summary>
     public DateTime? EditedAt { get; set; }
     public Chat Chat { get; set; } = null!;

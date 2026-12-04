@@ -17,7 +17,12 @@ public sealed class LlmContentBuilder(IAttachmentStorage storage, ZipTextExtract
         [".webp"] = "image/webp"
     };
 
-    public async Task<IReadOnlyList<LlmPart>> BuildAsync(Message message, Model model, CancellationToken ct)
+    /// <param name="staleFiles">
+    /// Файлы ассистента, которые позже созданы заново (тот же путь в более новом ответе): старая версия модели не нужна,
+    /// в запрос она не попадает (экономит токены). Остаётся только строка с именем.
+    /// </param>
+    public async Task<IReadOnlyList<LlmPart>> BuildAsync(
+        Message message, Model model, CancellationToken ct, ISet<Guid>? staleFiles = null)
     {
         var parts = new List<LlmPart>();
         // Стабильный порядок важен: при prompt caching префикс запроса не должен меняться.
@@ -34,9 +39,19 @@ public sealed class LlmContentBuilder(IAttachmentStorage storage, ZipTextExtract
             // Файлы, созданные ассистентом, возвращаем в контекст текстом, чтобы модель «помнила» их.
             foreach (var attachment in attachments)
             {
+                if (staleFiles is not null && staleFiles.Contains(attachment.Id))
+                {
+                    parts.Add(new LlmTextPart(
+                        $"[Файл, созданный ассистентом: {attachment.FileName} — старая версия, ниже в переписке есть новая; содержимое не передаётся]"));
+                    continue;
+                }
+
                 var bytes = await storage.ReadAllBytesAsync(attachment.StoragePath, ct);
+                var note = AttachmentKinds.IsIncomplete(attachment.ContentType)
+                    ? " — ОБОРВАН лимитом длины, конец файла не создан"
+                    : string.Empty;
                 parts.Add(new LlmTextPart(
-                    $"[Файл, созданный ассистентом: {attachment.FileName}]\n{Encoding.UTF8.GetString(bytes)}"));
+                    $"[Файл, созданный ассистентом: {attachment.FileName}{note}]\n{Encoding.UTF8.GetString(bytes)}"));
             }
         }
         else

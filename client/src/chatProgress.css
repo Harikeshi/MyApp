@@ -1,0 +1,17 @@
+.chat-progress {
+  display: flex; gap: 12px; align-items: flex-start;
+  margin: 8px 0 8px 8px; padding: 10px 14px; max-width: 80%;
+  background: #fff; border-radius: 12px; box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+}
+.chat-progress__title { font-weight: 600; font-size: 14px; }
+.chat-progress__meta { font-size: 12px; color: #6b7280; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.chat-progress__hint { font-size: 12px; color: #6b7280; margin-top: 6px; }
+.chat-progress__dots { display: inline-flex; gap: 4px; padding-top: 6px; }
+.chat-progress__dots i {
+  width: 7px; height: 7px; border-radius: 50%; background: #3b82f6; opacity: .3;
+  animation: chat-progress-blink 1.2s infinite ease-in-out;
+}
+.chat-progress__dots i:nth-child(2) { animation-delay: .2s; }
+.chat-progress__dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes chat-progress-blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+.chat-truncated { font-size: 13px; color: #92400e; background: #fffbeb; border-radius: 8px; padding: 6px 10px; margin-top: 6px; }

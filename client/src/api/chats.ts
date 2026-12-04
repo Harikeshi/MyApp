@@ -1,5 +1,5 @@
 import { deleteJson, downloadFile, getJson, postForm, postJson, putJson } from "./http";
-import type { AiModel, Attachment, Chat, SendMessageResult, ChatMessage, TokenStats } from "../types/chats";
+import type { AiModel, Attachment, Chat, GenerationStatus, SendMessageResult, ChatMessage, TokenStats } from "../types/chats";
 
 /** Имя файла без каталогов: модель может вернуть путь вида "src/Program.cs". */
 const baseName = (path: string) => path.split("/").pop() || "file";
@@ -13,6 +13,10 @@ export const chatsApi = {
 
   getMessages: (chatId: string, signal?: AbortSignal) =>
     getJson<ChatMessage[]>(`/api/chats/${chatId}/messages`, signal),
+
+  /** Идёт ли сейчас ответ модели в чате и как далеко он продвинулся. */
+  getStatus: (chatId: string, signal?: AbortSignal) =>
+    getJson<GenerationStatus>(`/api/chats/${chatId}/messages/status`, signal),
 
   createChat: (modelId: string, title: string) => postJson<Chat>("/api/chats", { modelId, title }),
 
@@ -36,6 +40,10 @@ export const chatsApi = {
     for (const file of files) form.append("files", file, file.name);
     return postForm<SendMessageResult>(url, form);
   },
+
+  /** Продолжает оборванный ответ: сервер дописывает продолжение в то же сообщение и возвращает его целиком. */
+  continueMessage: (chatId: string, messageId: string) =>
+    postJson<ChatMessage>(`/api/chats/${chatId}/messages/${messageId}/continue`, {}),
 
   /** Расход токенов по дням и моделям. Смещение пояса нужно, чтобы границы дней совпали с местными. */
   getTokenStats: (days: number, signal?: AbortSignal) =>

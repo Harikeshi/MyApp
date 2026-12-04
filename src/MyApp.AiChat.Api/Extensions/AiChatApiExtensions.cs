@@ -65,6 +65,7 @@ public static class AiChatApiExtensions
         services.AddSingleton<ZipTextExtractor>();
         services.AddScoped<LlmContentBuilder>();
         services.AddScoped<ChatDataPurger>();
+        services.AddSingleton<GenerationTracker>();   // какие чаты ждут ответа модели (статус, защита от двойной отправки)
 
         var storage = cfg.GetSection(StorageSettings.SectionName).Get<StorageSettings>() ?? new StorageSettings();
         services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = storage.MaxRequestBytes);

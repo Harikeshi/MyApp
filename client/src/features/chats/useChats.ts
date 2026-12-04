@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chatsApi } from "../../api/chats";
 import { errorMessage } from "../../api/http";
-import type { AiModel, Chat, ChatMessage } from "../../types/chats";
+import type { AiModel, Chat, ChatMessage, GenerationStatus } from "../../types/chats";
 
 const MAX_TITLE = 60;
 
@@ -24,17 +24,27 @@ export function useChats(active: boolean) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // ответ ещё пишется на сервере, хотя наш запрос уже не ждёт (страницу обновили, соединение оборвалось)
+  const [serverBusy, setServerBusy] = useState(false);
+  const [status, setStatus] = useState<GenerationStatus | null>(null);
+  const [sentAt, setSentAt] = useState<number | null>(null);
 
   // Актуальные значения для обработчиков событий и async-функций: их замыкания видят устаревший state.
   const modelIdRef = useRef<string | null>(null);
   const chatIdRef = useRef<string | null>(null);
   const sendingRef = useRef(false);
+  const serverBusyRef = useRef(false);
   const chatsCtl = useRef<AbortController | null>(null);
   const messagesCtl = useRef<AbortController | null>(null);
 
   const setModelId = useCallback((id: string | null) => {
     modelIdRef.current = id;
     setModelIdState(id);
+  }, []);
+
+  const setBusyFromServer = useCallback((value: boolean) => {
+    serverBusyRef.current = value;
+    setServerBusy(value);
   }, []);
 
   const setChatId = useCallback((id: string | null) => {
@@ -55,16 +65,18 @@ export function useChats(active: boolean) {
 
   const startNewChat = useCallback(() => {
     messagesCtl.current?.abort();
+    setBusyFromServer(false);
     setChatId(null);
     setMessages([]);
     setError(null);
-  }, [setChatId]);
+  }, [setChatId, setBusyFromServer]);
 
   const openChat = useCallback(
     async (id: string) => {
       messagesCtl.current?.abort();
       const ctl = new AbortController();
       messagesCtl.current = ctl;
+      setBusyFromServer(false);
       setChatId(id);
       setMessages([]);
       setError(null);
@@ -72,9 +84,17 @@ export function useChats(active: boolean) {
         setMessages(await chatsApi.getMessages(id, ctl.signal));
       } catch (e) {
         if (!ctl.signal.aborted) setError(errorMessage(e));
+        return;
+      }
+      // после обновления страницы ответ мог ещё писаться на сервере: показываем ход, а не пустое место
+      try {
+        const current = await chatsApi.getStatus(id, ctl.signal);
+        if (!ctl.signal.aborted && current.busy) setBusyFromServer(true);
+      } catch {
+        /* статус необязателен */
       }
     },
-    [setChatId],
+    [setChatId, setBusyFromServer],
   );
 
   /** Открывает чат другой (или той же) модели: переход из поиска. */
@@ -179,6 +199,25 @@ export function useChats(active: boolean) {
     [loadChats],
   );
 
+  /**
+   * Запрос оборвался (прокси, сеть), но сервер мог не прерывать ответ и допишет его сам: тогда не показываем ошибку,
+   * а продолжаем следить за ходом и подтягиваем ответ, когда он будет готов.
+   */
+  const resumeIfStillWriting = useCallback(
+    async (id: string) => {
+      try {
+        const current = await chatsApi.getStatus(id);
+        if (current.busy && chatIdRef.current === id) {
+          setError(null);
+          setBusyFromServer(true);
+        }
+      } catch {
+        /* ошибка уже показана */
+      }
+    },
+    [setBusyFromServer],
+  );
+
   /** Отправляет сообщение (с файлами или без); в «новом» чате сначала создаёт чат. Возвращает false, если отправить не удалось. */
   const send = useCallback(
     async (text: string, files: File[] = []): Promise<boolean> => {
@@ -187,6 +226,7 @@ export function useChats(active: boolean) {
 
       sendingRef.current = true;
       setSending(true);
+      setSentAt(Date.now());
       setError(null);
 
       let id = chatIdRef.current;
@@ -227,6 +267,7 @@ export function useChats(active: boolean) {
           } catch {
             /* ошибка уже показана */
           }
+          await resumeIfStillWriting(id);
         }
         return false;
       } finally {
@@ -235,8 +276,76 @@ export function useChats(active: boolean) {
         void loadChats(model); // обновить порядок, время и число сообщений в списке
       }
     },
-    [setChatId, loadChats],
+    [setChatId, loadChats, resumeIfStillWriting],
   );
+
+  /** Просит модель продолжить оборванный ответ; продолжение дописывается в то же сообщение. */
+  const continueMessage = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      const chat = chatIdRef.current;
+      const model = modelIdRef.current;
+      if (!chat || sendingRef.current) return false;
+
+      sendingRef.current = true;
+      setSending(true);
+      setSentAt(Date.now());
+      setError(null);
+      try {
+        const updated = await chatsApi.continueMessage(chat, messageId);
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
+        return true;
+      } catch (e) {
+        setError(errorMessage(e));
+        await resumeIfStillWriting(chat);
+        return false;
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+        if (model) void loadChats(model);
+      }
+    },
+    [loadChats, resumeIfStillWriting],
+  );
+
+  // Пока ждём ответ (или он пишется на сервере без нас), раз в полторы секунды спрашиваем, как идут дела.
+  const watching = sending || serverBusy;
+  useEffect(() => {
+    if (!chatId || !watching) {
+      setStatus(null);
+      setSentAt(null);
+      return;
+    }
+
+    let stopped = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const current = await chatsApi.getStatus(chatId);
+        if (stopped) return;
+        setStatus(current);
+        setSentAt((prev) => prev ?? Date.now() - current.elapsedSeconds * 1000);
+
+        if (!current.busy && serverBusyRef.current) {
+          // ответ дописан без нас: подтягиваем его
+          setBusyFromServer(false);
+          const list = await chatsApi.getMessages(chatId);
+          if (!stopped && chatIdRef.current === chatId) setMessages(list);
+          const model = modelIdRef.current;
+          if (model) void loadChats(model);
+          return;
+        }
+      } catch {
+        /* сеть моргнула: следующий опрос попробует снова */
+      }
+      if (!stopped) timer = window.setTimeout(() => void tick(), 1500);
+    };
+
+    timer = window.setTimeout(() => void tick(), 700);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [chatId, watching, loadChats, setBusyFromServer]);
 
   useEffect(() => {
     if (active) void refresh();
@@ -250,5 +359,5 @@ export function useChats(active: boolean) {
     [],
   );
 
-  return { models, modelId, chats, chatId, messages, sending, error, selectModel, startNewChat, openChat, openChatIn, removeChat, editMessage, removeMessage, send };
+  return { models, modelId, chats, chatId, messages, sending: sending || serverBusy, status, sentAt, error, selectModel, startNewChat, openChat, openChatIn, removeChat, editMessage, removeMessage, continueMessage, send };
 }

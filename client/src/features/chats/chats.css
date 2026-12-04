@@ -117,6 +117,9 @@
 .ch-bar-new { flex: none; padding: 6px 12px; font-size: 18px; line-height: 1; }
 
 .ch-tokens { margin-top: 6px; font-size: 12px; color: #888; }
+.ch-truncated { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: 13px; }
+.ch-truncated button { padding: 3px 12px; border: 1px solid #d97706; border-radius: 6px; background: #fff; color: #92400e; font-size: 13px; }
+.ch-truncated button:disabled { opacity: .6; }
 
 /* ---------- файлы в сообщениях ---------- */
 .ch-attachments { margin-top: 8px; }
@@ -185,3 +188,15 @@
   .dlg-actions { flex-direction: column-reverse; }
   .dlg-btn { width: 100%; padding: 12px 16px; }
 }
+
+/* ход генерации ответа */
+.ch-progress { display: flex; gap: 12px; align-items: flex-start; }
+.ch-progress-title { font-weight: 600; font-size: 14px; word-break: break-all; }
+.ch-progress-meta { font-size: 12px; color: #6b7280; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.ch-progress-hint { font-size: 12px; color: #6b7280; margin-top: 6px; }
+.ch-progress-dots { display: inline-flex; gap: 4px; padding-top: 6px; }
+.ch-progress-dots i { width: 7px; height: 7px; border-radius: 50%; background: #3b82f6; opacity: .3; animation: ch-progress-blink 1.2s infinite ease-in-out; }
+.ch-progress-dots i:nth-child(2) { animation-delay: .2s; }
+.ch-progress-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes ch-progress-blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+.ch-file-partial { color: #b45309; font-size: 12px; white-space: nowrap; }

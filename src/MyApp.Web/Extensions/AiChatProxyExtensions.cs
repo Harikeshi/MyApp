@@ -90,9 +90,9 @@ public static class AiChatProxyExtensions
                     {
                         ["main"] = new() { Address = address }
                     },
-                    // Ответ модели приходит одним куском и может идти минуты:
-                    // по умолчанию прокси оборвал бы запрос после 100 секунд ожидания.
-                    HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(10) }
+                    // Ответ модели приходит одним куском и может идти минуты (длинный ответ на 32 000 токенов —
+                    // 10 минут и больше): по умолчанию прокси оборвал бы запрос после 100 секунд ожидания.
+                    HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromMinutes(30) }
                 },
                 new ClusterConfig
                 {

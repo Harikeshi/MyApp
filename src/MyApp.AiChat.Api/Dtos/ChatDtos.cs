@@ -8,4 +8,5 @@ public record ChatMessageDto(
     IReadOnlyList<AttachmentDto>? Attachments = null,
     int? InputTokens = null,
     int? OutputTokens = null,
-    DateTime? EditedAt = null);
+    DateTime? EditedAt = null,
+    bool IsTruncated = false);

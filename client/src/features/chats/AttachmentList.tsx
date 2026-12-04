@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { chatsApi } from "../../api/chats";
 import { errorMessage } from "../../api/http";
-import type { Attachment } from "../../types/chats";
+import { isIncomplete, type Attachment } from "../../types/chats";
 
 export const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} Б`;
@@ -45,6 +45,11 @@ export default function AttachmentList({ chatId, messageId, attachments }: Props
               {a.fileName}
             </span>
             <span className="ch-file-size">{formatSize(a.fileSize)}</span>
+            {isIncomplete(a) && (
+              <span className="ch-file-partial" title="Файл оборвался по лимиту длины; «Продолжить» допишет его">
+                ⚠ не дописан
+              </span>
+            )}
             {downloadChatId !== null && (
               <button
                 type="button"

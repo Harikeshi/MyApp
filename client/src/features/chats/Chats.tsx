@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
-import type { Chat, ChatMessage, MessageRole } from "../../types/chats";
+import { isIncomplete, type Chat, type ChatMessage, type MessageRole } from "../../types/chats";
 import AttachmentList, { formatSize } from "./AttachmentList";
 import ChatActionsMenu, { type MenuItem } from "./ChatActionsMenu";
+import ChatProgress from "./ChatProgress";
 import { copyText } from "./clipboard";
 import ConfirmDialog from "./ConfirmDialog";
 import { formatNumber } from "./format";
@@ -343,6 +344,18 @@ export default function Chats({ active, focus }: { active: boolean; focus: ChatF
                 {m.attachments && m.attachments.length > 0 && (
                   <AttachmentList chatId={c.chatId} messageId={m.id} attachments={m.attachments} />
                 )}
+                {m.role === "assistant" && m.isTruncated && m.id === lastMessageId && (
+                  <div className="ch-truncated" role="status">
+                    <span>
+                      Ответ оборвался из-за лимита длины.
+                      {(m.attachments ?? []).some(isIncomplete) &&
+                        ` Не дописаны файлы: ${(m.attachments ?? []).filter(isIncomplete).map((a) => a.fileName).join(", ")}.`}
+                    </span>
+                    <button type="button" disabled={c.sending} onClick={() => void c.continueMessage(m.id)}>
+                      {c.sending ? "Продолжаю…" : "Продолжить"}
+                    </button>
+                  </div>
+                )}
                 {m.role === "assistant" && m.inputTokens != null && (
                   <div className="ch-tokens" title="Токены запроса (вся история) и ответа">
                     ↑ {formatNumber(m.inputTokens)} · ↓ {formatNumber(m.outputTokens ?? 0)} токенов
@@ -352,7 +365,7 @@ export default function Chats({ active, focus }: { active: boolean; focus: ChatF
             );
           })}
 
-          {c.sending && <div className="ch-msg ch-msg-assistant ch-typing">Ассистент отвечает…</div>}
+          {c.sending && <ChatProgress status={c.status} sentAt={c.sentAt} />}
         </div>
 
         {shownError && (
