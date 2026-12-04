@@ -4,8 +4,8 @@
 .ch {
   position: relative;
   display: flex;
-  height: calc(100vh - 112px);              /* шапка 56 + отступы страницы 48 + рамка */
-  height: calc(100dvh - 112px);
+  height: calc(100vh - 82px);               /* как у «Заметок»: шапка 56 + отступы .content.full 16 + запас */
+  height: calc(100dvh - 82px);
   min-height: 420px;
   background: #f5f6f8;
   border: 1px solid #ddd;

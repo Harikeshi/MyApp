@@ -159,8 +159,8 @@ export default function Layout() {
         {menuOpen && <div className="menu-backdrop" onClick={() => setMenuOpen(false)} />}
       </header>
 
-      {/* вкладке «Чаты» нужна ширина: список чатов слева, переписка справа */}
-      <main className={tab === "chats" ? "content wide chats" : tab === "todos" || tab === "notes" || tab === "user" ? "content full" : "content"}>
+      {/* «Чаты», как «Задачи», «Заметки» и «Пользователь», занимают всю ширину окна */}
+      <main className={tab === "chats" ? "content full chats" : tab === "todos" || tab === "notes" || tab === "user" ? "content full" : "content"}>
         <section className="panel flush" hidden={tab !== "todos"}>
           <Todos focus={todoFocus} />
         </section>
